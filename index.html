@@ -518,7 +518,25 @@ async function putBook(b) {
   const db = await idb(); BOOKS[b.id] = b;
   await new Promise((ok, no) => { const tx = db.transaction('books', 'readwrite'); tx.objectStore('books').put(b); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
 }
+// book files leave out what can be worked out: reading (from the furigana segments), units, key
+function expandTok(t) {
+  if (typeof t === 'string') return t;
+  if (!t.r) t.r = t.s.map(([x, r]) => r || x).join('');
+  if (!t.u) t.u = t.s.filter(([, r]) => r).map(([x, r]) => [x, r, r]);
+  if (!t.k) t.k = t.t + '|' + t.r;
+  return t;
+}
+function compactTok(t) {
+  if (typeof t === 'string') return t;
+  const c = { ...t }, r = t.s.map(([x, rr]) => rr || x).join('');
+  if (c.r === r) delete c.r;
+  const du = t.s.filter(([, rr]) => rr).map(([x, rr]) => [x, rr, rr]);
+  if (JSON.stringify(du) === JSON.stringify(t.u)) delete c.u;
+  if (t.k === t.t + '|' + t.r) delete c.k;
+  return c;
+}
 async function importBook(d) {
+  for (const c of d.chapters) c.tokens = c.tokens.map(expandTok);
   const old = await getBook(d.id) || { id: d.id, title: d.title, chapters: [] };
   old.title = d.title || old.title;
   const prog = U.bookProg[d.id] = U.bookProg[d.id] || {};
@@ -686,6 +704,7 @@ function readerApply() {
     if (typeof t === 'string' || tp.has(i)) continue;
     words++;
     for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); } }
+    if (!t.k) t.k = t.t + '|' + t.r;
     if (t.k && KI.has(t.k) && !cards.has(t.k)) {
       cards.add(t.k);
       const st = S.words[t.k];
@@ -885,7 +904,18 @@ async function syncNow(first) {
       let have = null; try { have = await getBook(b.id); } catch (e) {}
       const haveN = have ? have.chapters.length : 0;
       if (bf && haveN < b.chapters.length) {
-        const book = JSON.parse(await fileText(bf));
+        let book = JSON.parse(await fileText(bf));
+        if (book.format === 'kanji-reader-book-index') {
+          // a big book is stored in parts, each well under GitHub's 10 MB limit for a gist file
+          const chapters = [];
+          for (let n = 0; n < book.parts; n++) {
+            const pf = g.files['bookpart-' + b.id + '-' + n + '.json'];
+            if (!pf) throw new Error('part of a book is missing from the gist');
+            chapters.push(...JSON.parse(await fileText(pf)).chapters);
+          }
+          book = { id: book.id, title: book.title, chapters };
+        }
+        for (const c of book.chapters) c.tokens = c.tokens.map(expandTok);
         if (book.chapters.length > haveN) { await putBook(book); b.chapters = book.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })); }
         (SY.up = SY.up || {})[b.id] = bookSig(book);
       } else if (have && (!bf || (SY.up || {})[b.id] !== bookSig(have))) {
@@ -904,7 +934,19 @@ async function syncNow(first) {
 async function uploadBook(b, inSync) {
   if (!SY || !SY.gist) return;
   if (!inSync && syBusy) { SY.pendingBooks = [...new Set([...(SY.pendingBooks || []), b.id])]; persistSY(); return; }
-  await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { ['book-' + b.id + '.json']: { content: JSON.stringify(b) } } }) });
+  // split into parts of about 4 MB, upload each, then the small index file that names them
+  const parts = [[]]; let size = 0;
+  for (const c of b.chapters) {
+    const cc = { ...c, tokens: c.tokens.map(compactTok) }, n = new Blob([JSON.stringify(cc)]).size;
+    if (size + n > 4e6 && parts[parts.length - 1].length) { parts.push([]); size = 0; }
+    parts[parts.length - 1].push(cc); size += n;
+  }
+  for (let n = 0; n < parts.length; n++)
+    await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { ['bookpart-' + b.id + '-' + n + '.json']: { content: JSON.stringify({ chapters: parts[n] }) } } }) });
+  const files = { ['book-' + b.id + '.json']: { content: JSON.stringify({ format: 'kanji-reader-book-index', id: b.id, title: b.title, parts: parts.length }) } };
+  for (let n = parts.length; n < ((SY.parts || {})[b.id] || 0); n++) files['bookpart-' + b.id + '-' + n + '.json'] = null;
+  await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files }) });
+  (SY.parts = SY.parts || {})[b.id] = parts.length;
   (SY.up = SY.up || {})[b.id] = bookSig(b); persistSY();
 }
 const bookSig = b => b.chapters.map(c => c.id + ':' + c.tokens.length).join(',');
