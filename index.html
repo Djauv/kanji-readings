@@ -180,7 +180,7 @@ h2{font-size:20px;margin:22px 0 4px}
 .chk input{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--btn)}
 .chk small{display:block;color:var(--soft)}
 .chk.sub{padding:0 0 8px 32px}
-.chk .cnt{color:var(--btn);font-weight:500}
+.chk .cnt{color:var(--btn);font-weight:500;white-space:pre-line}
 #bkText{width:100%;min-height:90px;font-size:13px;font-family:ui-monospace,monospace}
 .danger{color:var(--red)}
 .credits{font-size:13px;color:var(--soft);margin-top:24px}
@@ -739,25 +739,35 @@ function renderSrc() {
   countSources(ro);
 }
 async function countSources(ro) {
-  // how many sentences each source gives Study right now (books: read parts only, if that is on)
+  // what each source gives Study right now: sentences, different kanji, different kanji readings
   const put = (id, txt) => { const el = document.querySelector(`[data-cnt="${CSS.escape(id)}"]`); if (el) el.textContent = txt; };
   const fmt = n => n.toLocaleString();
-  put('tatoeba', fmt(SENT.length) + ' sentences');
-  const line = (id, all, read) => ro(id) ? `${fmt(read)} sentences from the parts you've read (${fmt(all)} in all)` : `${fmt(all)} sentences`;
+  const isK = c => /[一-鿿々〆]/.test(c);
+  const stats = list => {
+    const kanji = new Set(), reads = new Set();
+    for (const s of list) for (const w of s.w) for (const u of w.u) {
+      reads.add(u[0] + '|' + u[1]);
+      for (const c of u[0]) if (isK(c)) kanji.add(c);
+    }
+    return { n: list.length, k: kanji.size, r: reads.size };
+  };
+  const desc = x => `${fmt(x.n)} sentences · ${fmt(x.k)} kanji · ${fmt(x.r)} readings`;
+  const line = (id, all, read) => ro(id) ? `Read so far: ${desc(read)}\nWhole thing: ${desc(all)}` : desc(all);
+  if (!countSources.tat) countSources.tat = stats(SENT.map(([t, ws]) => ({ w: ws.map(w => ({ u: w[3] })) })));
+  put('tatoeba', desc(countSources.tat));
   for (const t of U.texts) {
-    const all = textSentences(t.tokens, '', '', Infinity).length, read = t.done ? textSentences(t.tokens, '', '', t.done).length : 0;
-    put('text:' + t.id, line('text:' + t.id, all, read));
+    put('text:' + t.id, line('text:' + t.id, stats(textSentences(t.tokens, '', '', Infinity)), stats(t.done ? textSentences(t.tokens, '', '', t.done) : [])));
   }
   for (const meta of U.books) {
     let b = null; try { b = await getBook(meta.id); } catch (e) {}
     if (!b) { put('book:' + meta.id, 'Not stored in this browser yet'); continue; }
-    const prog = U.bookProg[meta.id] || {}; let all = 0, read = 0;
+    const prog = U.bookProg[meta.id] || {}, all = [], read = [];
     for (const ch of b.chapters) {
-      all += textSentences(ch.tokens, '', '', Infinity).length;
+      all.push(...textSentences(ch.tokens, '', '', Infinity));
       const d = (prog[ch.id] || {}).done || 0;
-      if (d) read += textSentences(ch.tokens, '', '', d).length;
+      if (d) read.push(...textSentences(ch.tokens, '', '', d));
     }
-    put('book:' + meta.id, line('book:' + meta.id, all, read));
+    put('book:' + meta.id, line('book:' + meta.id, stats(all), stats(read)));
   }
 }
 $('srcList').onchange = e => {
