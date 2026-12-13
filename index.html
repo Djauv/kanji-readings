@@ -55,10 +55,10 @@ h2{font-size:20px;margin:22px 0 4px}
 .sent{font:500 clamp(24px,7vw,32px)/2.35 var(--jp);margin:6vh 0 0;word-break:normal;overflow-wrap:anywhere}
 .sent .w{cursor:pointer;border-radius:5px;padding:0 1px;transition:background .12s}
 .sent .w.n{text-decoration:underline 3px var(--new);text-underline-offset:7px}
-.sent rt{font:500 .42em/1 "Zen Kaku Gothic New",sans-serif;display:none;color:var(--soft);ruby-align:center;letter-spacing:0}
+.sent rt{font:500 0/1 "Zen Kaku Gothic New",sans-serif;visibility:hidden;color:var(--soft);ruby-align:center;letter-spacing:0}
 .sent .w.x{background:var(--miss)}
-.sent .w.x rt{display:ruby-text;color:var(--red);font-weight:700}
-.sent.checked rt{display:ruby-text}
+.sent .w.x rt{font-size:.42em;visibility:visible;color:var(--red);font-weight:700}
+.sent.checked rt{font-size:.42em;visibility:visible}
 .hint{color:var(--soft);font-size:14px;margin:18px 0 0;min-height:44px}
 .hint b{color:var(--new)}
 .hint em{font-style:normal;color:var(--red);font-weight:700}
@@ -130,8 +130,8 @@ h2{font-size:20px;margin:22px 0 4px}
 .rbar button[aria-pressed=true]{background:var(--red);color:#fff}
 .rtext{font:500 21px/2.2 var(--jp);padding:14px 0 40px;white-space:pre-wrap;overflow-wrap:anywhere}
 .rtext .w{cursor:pointer;border-radius:4px}
-.rtext .w rt{display:none;color:var(--red);font-weight:700}
-.rtext .w.x rt{display:ruby-text}
+.rtext .w rt{font-size:0;visibility:hidden;color:var(--red);font-weight:700}
+.rtext .w.x rt{font-size:.5em;visibility:visible}
 .rtext .w.x{background:var(--miss)}
 .rtext .done{color:var(--soft)}
 .rtext.bm span{cursor:pointer}
