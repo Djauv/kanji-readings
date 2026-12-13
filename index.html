@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kanji readings</title>
+<meta name="claude:search" content="A mobile practice app for reading Japanese kanji in real example sentences, with no English meanings. A sentence appears without furigana; you tap any word you can't read to see its reading, check the rest, and move on. A spaced-repetition schedule tracks every kanji reading, marks readings that are new to you, and includes a reading view for longer texts with a bookmark.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffffff">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1430);--ink:light-dark(#151a2e,#eef0f8);--soft:light-dark(#5b6280,#a3a9c4);--line:light-dark(#e3e5ee,#272e52);--panel:light-dark(#f3f4f9,#171d40);--red:#e2412b;--miss:light-dark(#fde8e4,#3a1d22);--new:light-dark(#1a9a55,#4fd08b);--btn:light-dark(#1b2550,#3a4aa0);--ok:light-dark(#1f7a55,#5fd19f);--jp:"Noto Serif JP",serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--panel)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input,textarea{font:inherit;font-size:16px;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+[hidden]{display:none!important}
+main{max-width:640px;margin:auto;padding:calc(64px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom))}
+h2{font-size:20px;margin:22px 0 4px}
+.note{color:var(--soft);font-size:14px;margin:0 0 12px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#menuBtn{position:fixed;top:calc(10px + env(safe-area-inset-top));right:12px;z-index:20;width:48px;height:48px;padding:0;display:grid;place-content:center;gap:5px;background:var(--bg);border-radius:14px}
+#menuBtn i{display:block;width:22px;height:2.5px;border-radius:2px;background:var(--ink)}
+#menu{position:fixed;inset:0;z-index:30;background:rgb(0 0 0 / .35);display:flex;justify-content:flex-end}
+#menu nav{background:var(--bg);width:min(300px,82vw);height:100%;padding:calc(16px + env(safe-area-inset-top)) 16px 16px;display:flex;flex-direction:column;gap:6px;box-shadow:-8px 0 30px rgb(0 0 0 / .2)}
+#menu nav button{text-align:left;font-size:18px;font-weight:500;background:none;min-height:52px}
+#menu nav button[aria-current=true]{background:var(--panel)}
+#menu .mstats{display:flex;gap:18px;padding:8px 16px 14px;border-bottom:1px solid var(--line);margin-bottom:6px;font-size:13px;color:var(--soft)}
+#menu .mstats strong{display:block;font-size:22px;color:var(--ink);line-height:1.2}
+#menu .close{align-self:flex-end;font-size:15px;color:var(--soft);background:none}
+</style>
+<button id="menuBtn" type="button" aria-label="Menu"><i></i><i></i><i></i></button>
+<div id="menu" hidden>
+  <nav aria-label="Main">
+    <button type="button" class="close" id="menuClose">Close</button>
+    <button type="button" data-v="study">Study</button>
+    <button type="button" data-v="read">Read</button>
+    <button type="button" data-v="progress">Progress</button>
+    <button type="button" data-v="settings">Settings</button>
+  </nav>
+</div>
+
+<main>
+<style>
+#loading{padding:30vh 0 0;text-align:center;color:var(--soft)}
+#v-study{min-height:calc(100vh - 110px);min-height:calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.sent{font:500 clamp(24px,7vw,32px)/2.35 var(--jp);margin:6vh 0 0;word-break:normal;overflow-wrap:anywhere}
+.sent .w{cursor:pointer;border-radius:5px;padding:0 1px;transition:background .12s}
+.sent .w.n{text-decoration:underline 3px var(--new);text-underline-offset:7px}
+.sent rt{font:500 .42em/1 "Zen Kaku Gothic New",sans-serif;display:none;color:var(--soft);ruby-align:center;letter-spacing:0}
+.sent .w.x{background:var(--miss)}
+.sent .w.x rt{display:ruby-text;color:var(--red);font-weight:700}
+.sent.checked rt{display:ruby-text}
+.hint{color:var(--soft);font-size:14px;margin:18px 0 0;min-height:44px}
+.hint b{color:var(--new)}
+.hint em{font-style:normal;color:var(--red);font-weight:700}
+.bar{margin-top:auto;padding:14px 0 6px;position:sticky;bottom:0;background:var(--bg);display:grid;grid-template-columns:minmax(76px,auto) 1fr minmax(76px,auto);gap:10px;align-items:center}
+#bUndo{grid-column:1}#bGo{grid-column:2}#bSpeak{grid-column:3}
+.bar .go{min-height:60px;font-size:19px;font-weight:700;background:var(--btn);color:#fff}
+.bar .lite{background:none;color:var(--soft);font-size:15px;padding:0 10px}
+.empty{text-align:center;padding:24vh 0;color:var(--soft)}
+.empty .big{font:700 40px/1.2 var(--jp);color:var(--ink);margin-bottom:8px}
+</style>
+<div id="loading">読み込み中… <span id="loadPct"></span></div>
+
+<section id="v-study" hidden>
+  <div class="sent" id="sent"></div>
+  <p class="hint" id="hint"></p>
+  <div class="bar" id="bar">
+    <button type="button" class="lite" id="bUndo" hidden>↶ Undo</button>
+    <button type="button" class="go" id="bGo">Check</button>
+    <button type="button" class="lite" id="bSpeak" hidden>Listen</button>
+  </div>
+  <div class="empty" id="done" hidden><div class="big">お疲れ様！</div>You've been through every word in the deck. Reviews come back as they fall due.</div>
+</section>
+
+<style>
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:20px}
+.fig{background:var(--panel);border-radius:14px;padding:12px}
+.fig strong{display:block;font-size:30px;line-height:1.1}
+.fig span{font-size:13px;color:var(--soft)}
+.legend{display:flex;gap:12px;font-size:13px;color:var(--soft);margin-bottom:10px;flex-wrap:wrap}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.kt{background:var(--panel);border-radius:12px;padding:8px;text-align:center;display:block;width:100%;min-height:0}
+.kt .kc{font:700 30px/1.2 var(--jp)}
+.kt .rs{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;margin-top:4px}
+.kt .rs span{font-size:12px;padding:1px 5px;border-radius:5px;color:#fff}
+.s0{background:#c8402e}.s1{background:#d98a1c}.s2{background:#3f7fbf}.s3{background:#1f7a55}
+.kdetail{background:var(--panel);border-radius:14px;padding:14px;margin:0 0 14px}
+.kdetail .kc{font:700 44px/1.1 var(--jp)}
+.kdetail ul{margin:8px 0 0;padding-left:18px}
+.kdetail li{font-family:var(--jp)}
+</style>
+<section id="v-progress" hidden>
+  <div class="figs">
+    <div class="fig"><strong id="pWords">0</strong><span>words studied</span></div>
+    <div class="fig"><strong id="pKanji">0</strong><span>kanji met</span></div>
+    <div class="fig"><strong id="pReads">0</strong><span>readings met</span></div>
+  </div>
+  <h2>Kanji and the readings you've met</h2>
+  <p class="note">Each chip is one reading. Tap a kanji to see the words you've practised it in.</p>
+  <div class="legend"><span><i class="s0"></i>struggling</span><span><i class="s1"></i>shaky</span><span><i class="s2"></i>okay</span><span><i class="s3"></i>solid</span></div>
+  <div id="kdetail"></div>
+  <div class="kgrid" id="kgrid"></div>
+</section>
+
+<style>
+.box{background:var(--panel);border-radius:16px;padding:14px;margin-bottom:14px}
+.box textarea{width:100%;min-height:140px;font-family:var(--jp);background:var(--bg)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.row input[type=text]{flex:1;background:var(--bg)}
+.primary{background:var(--btn);color:#fff;font-weight:700}
+.srcs{list-style:none;padding:0;margin:0}
+.srcs li{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.srcs li span{margin-right:auto}
+.srcs small{color:var(--soft)}
+.msg{font-size:14px;color:var(--ok);margin-top:8px;min-height:20px}
+.rbar{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 56px 8px 0;border-bottom:1px solid var(--line)}
+.rbar h3{flex:1 1 100%;margin:0;font:700 18px/1.3 var(--jp)}
+.rbar button{min-height:40px;padding:0 12px;font-size:14px}
+.rbar button[aria-pressed=true]{background:var(--red);color:#fff}
+.rtext{font:500 21px/2.2 var(--jp);padding:14px 0 40px;white-space:pre-wrap;overflow-wrap:anywhere}
+.rtext .w{cursor:pointer;border-radius:4px}
+.rtext .w rt{display:none;color:var(--red);font-weight:700}
+.rtext .w.x rt{display:ruby-text}
+.rtext .w.x{background:var(--miss)}
+.rtext .done{color:var(--soft)}
+.rtext.bm span{cursor:pointer}
+.flag{display:inline-block;width:0;position:relative}
+.flag::before{content:"";position:absolute;left:-1px;top:-1.6em;width:3px;height:2em;background:var(--red);border-radius:2px}
+.flag::after{content:"";position:absolute;left:-6px;top:-1.95em;border:6px solid transparent;border-top:8px solid var(--red)}
+.rhint{font-size:14px;color:var(--soft);margin:8px 0 0}
+</style>
+<section id="v-read" hidden>
+ <div id="rLib">
+  <h2 style="margin-top:0">Read</h2>
+  <p class="note">Read real Japanese with the furigana hidden. Tap a word you can't read: its reading appears, it counts as missed, and it joins your study. Put a bookmark where you stop, and every word before it you didn't tap counts as read correctly.</p>
+  <ul class="srcs" id="lib"></ul>
+  <div class="row"><button type="button" id="bSample">Try a sample story</button></div>
+  <h2>Import</h2>
+  <div class="box">
+    <p class="note">Load a reading or book file Claude made for you (.json), or paste text with furigana written like 漢字《かんじ》. It stays in this browser only.</p>
+    <textarea id="tText" placeholder="ここに貼り付けてください。"></textarea>
+    <div class="row"><input type="text" id="tName" placeholder="Title, e.g. Novel ch. 1"><input type="file" id="tFile" accept=".txt,.json,text/plain,application/json" hidden><button type="button" id="bFile">Load file</button></div>
+    <div class="row"><button type="button" class="primary" id="bImport">Import</button></div>
+    <div class="msg" id="tMsg"></div>
+  </div>
+ </div>
+ <div id="rBook" hidden>
+  <div class="rbar"><h3 id="bkTitle"></h3><button type="button" id="bkBack">← Library</button></div>
+  <ul class="srcs" id="chaps"></ul>
+ </div>
+ <div id="rView" hidden>
+  <div class="rbar">
+    <h3 id="rTitle"></h3>
+    <button type="button" id="rBack">← Texts</button>
+    <button type="button" id="rBm" aria-pressed="false">Place bookmark</button>
+    <button type="button" id="rApply" hidden>Mark read up to bookmark</button>
+    <button type="button" id="rUndo" hidden>↶ Undo</button>
+  </div>
+  <p class="rhint" id="rHint"></p>
+  <div class="rtext" id="rText"></div>
+ </div>
+</section>
+
+<style>
+.set{display:grid;gap:4px;padding:14px 0;border-bottom:1px solid var(--line)}
+.set label{font-weight:700}
+.set .note{margin:0}
+#bkText{width:100%;min-height:90px;font-size:13px;font-family:ui-monospace,monospace}
+.danger{color:var(--red)}
+.credits{font-size:13px;color:var(--soft);margin-top:24px}
+.credits a{color:inherit}
+</style>
+<section id="v-settings" hidden>
+  <h2 style="margin-top:0">Settings</h2>
+  <div class="set"><label for="oSkip">Skip the most common words</label><p class="note">If the first few hundred words are easy for you, start new words further down the frequency list.</p><div class="row"><input type="number" id="oSkip" min="0" max="2900" step="50" inputmode="numeric" style="width:110px"><span class="note" id="oSkipW"></span></div></div>
+  <div class="set" id="syncSet"><label for="syTok">Sync across devices</label>
+    <p class="note" id="syState">Not connected. Your progress and books stay in this browser.</p>
+    <div id="syForm">
+      <p class="note">Sync keeps your progress and your books in a secret gist on your GitHub account. Make a token once, then paste it here on each device:</p>
+      <ol class="note" style="padding-left:20px;margin:0 0 8px">
+        <li>Open <a href="https://github.com/settings/personal-access-tokens/new">github.com/settings/personal-access-tokens/new</a> (shown as github.com › Settings › Developer settings › Fine-grained tokens).</li>
+        <li>Name it something like <b>kanji sync</b> and pick an expiration.</li>
+        <li>Under <b>Permissions › Account permissions</b>, set <b>Gists</b> to <b>Read and write</b>. Nothing else is needed.</li>
+        <li>Generate it, copy it, and paste it below.</li>
+      </ol>
+      <div class="row"><input type="password" id="syTok" autocomplete="off" placeholder="github_pat_…" style="flex:1"><button type="button" class="primary" id="syGo">Connect</button></div>
+      <p class="note" style="margin-top:8px">The token is saved only in this browser. Don't connect on a computer other people use.</p>
+    </div>
+    <div class="row" id="syBtns" hidden><button type="button" id="syNow">Sync now</button><button type="button" id="syOff" class="danger">Disconnect</button></div>
+  </div>
+  <div class="set"><label>Backup</label><p class="note">Your progress is saved in this browser. Copy a backup now and then; paste one here to restore it on another device.</p>
+    <div class="row"><button type="button" id="bExport">Copy backup</button><button type="button" id="bDl">Download file</button></div>
+    <textarea id="bkText" placeholder="Paste a backup here to restore"></textarea>
+    <div class="row"><button type="button" id="bRestore">Restore from pasted backup</button><button type="button" id="bReset" class="danger">Reset all progress</button></div>
+    <div class="msg" id="bkMsg"></div>
+  </div>
+  <p class="credits">Words and readings: <a href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project">JMdict</a> and KANJIDIC2 (EDRDG, CC BY-SA 4.0), ranked by frequency via <a href="https://www.npmjs.com/package/@langle/ja">@langle/ja</a>; furigana from <a href="https://github.com/Doublevil/JmdictFurigana">JmdictFurigana</a> via <a href="https://github.com/jkindrix/japanese-language-data">japanese-language-data</a>. Example sentences: the Tanaka Corpus from the <a href="https://tatoeba.org/">Tatoeba Project</a> (CC BY 2.0 FR), cleaned by <a href="https://github.com/marmooo/tanaka-corpus-plus">tanaka-corpus-plus</a>.</p>
+</section>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY = 'kr_state_v1', UKEY = 'kr_user_v1';
+let W = [], SENT = [], KI = new Map(), S, U;
+let cur = null, prev = null, view0 = 'study';
+
+// ---------- storage
+function load(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} if (typeof syncSoon === 'function') syncSoon(); }
+function saveU() {
+  if (typeof RT !== 'undefined' && RT && RT.book) { const bp = U.bookProg[RT.book] = U.bookProg[RT.book] || {}; bp[RT.ch] = { done: RT.done || 0, bm: RT.bm, tapped: RT.tapped || [] }; }
+  if (typeof syncSoon === 'function') syncSoon();
+  try { localStorage.setItem(UKEY, JSON.stringify(U)); } catch (e) { const m = $('tMsg'); if (m) m.textContent = 'Could not save: browser storage is full or unavailable.'; } }
+function fresh() { return { v: 2, words: {}, units: {}, opt: { skip: 0 }, day: { d: '', n: 0, done: 0 }, recent: [], log: [] }; }
+function dayNum(t = Date.now()) { const d = new Date(t - 4 * 3600e3); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); }
+const today = () => dayNum();
+function rollDay() { const t = today(); if (S.day.d !== t) S.day = { d: t, n: 0, done: 0 }; }
+const ukey = u => u[0] + '|' + u[1];
+const strengthClass = s => s < .4 ? 's0' : s < .6 ? 's1' : s < .8 ? 's2' : 's3';
+
+// ---------- sentences: Tatoeba (compact) and your own (from Read)
+function tSent(sid) {
+  const [t, ws] = SENT[sid];
+  return { id: 'T' + sid, sid, t, w: ws.map(([o, l, segs, u, d, key]) => ({ o, l, segs: segs.map(([x, r]) => [x, r || null]), u, key: d >= 0 ? W[d].k : key })) };
+}
+function sentencesFor(i) {
+  const w = W[i], out = [];
+  for (const e of (w.x || [])) out.push('T' + e[0]);
+  (U.sent[w.k] || []).forEach((s, n) => out.push(typeof s === 'number' ? 'T' + s : 'U' + n + '|' + w.k));
+  return [...new Set(out)];
+}
+let UIDX = null;
+function unitIndex() {
+  // kanji reading → Tatoeba sentences that use it, in any word
+  if (UIDX) return UIDX;
+  UIDX = new Map();
+  SENT.forEach(([t, ws], sid) => { for (const w of ws) for (const u of w[3]) { const k = u[0] + '|' + u[1]; let a = UIDX.get(k); if (!a) UIDX.set(k, a = []); if (a[a.length - 1] !== sid) a.push(sid); } });
+  return UIDX;
+}
+function candidates(i) {
+  // the word's own sentences plus any sentence that uses one of its kanji readings
+  const out = new Set(sentencesFor(i)), idx = unitIndex();
+  for (const u of W[i].u) for (const sid of (idx.get(ukey(u)) || [])) out.add('T' + sid);
+  return [...out];
+}
+function getSent(id) {
+  if (id[0] === 'T') return tSent(+id.slice(1));
+  const bar = id.indexOf('|'), n = +id.slice(1, bar), k = id.slice(bar + 1);
+  const s = (U.sent[k] || [])[n];
+  return s && typeof s === 'object' ? { id, ...s } : null;
+}
+
+// ---------- choosing the next sentence
+function nextNew() { for (let i = S.opt.skip; i < W.length; i++) if (!S.words[W[i].k] && !W[i].mine && sentencesFor(i).length) return i; return -1; }
+function pick() {
+  rollDay();
+  const t = today(), recentCards = new Set((S.lastCards || []).flat());
+  const due = [];
+  for (const [k, st] of Object.entries(S.words)) if (st.due <= t && KI.has(k) && sentencesFor(KI.get(k)).length) due.push(KI.get(k));
+  due.sort((a, b) => S.words[W[a].k].due - S.words[W[b].k].due || a - b);
+  let target = due.find(i => !recentCards.has(W[i].k));
+  if (target === undefined) { const n = nextNew(); target = n >= 0 ? n : due[0]; }
+  if (target === undefined || target < 0) return null;
+  const nn = nextNew(), recent = new Set(S.recent || []);
+  const reviewing = !!S.words[W[target].k];
+  let pool = reviewing ? candidates(target) : sentencesFor(target);
+  if (pool.length > 400) pool = pool.sort(() => Math.random() - .5).slice(0, 400);
+  let best = null, bestScore = -1e9;
+  for (const id of pool) {
+    const s = getSent(id); if (!s) continue;
+    let score = Math.random() * 3 - (recent.has(id) ? 50 : 0);
+    for (const w of s.w) {
+      if (w.key === W[target].k) continue;
+      const st = S.words[w.key];
+      if (st) score += st.due <= t ? 2 : 0;
+      else { const d = KI.get(w.key); score -= d !== undefined && d < nn + 300 ? .7 : 2.5; }
+    }
+    score -= s.t.length * .03;
+    if (score > bestScore) { bestScore = score; best = s; }
+  }
+  if (best) best.target = W[target].k;
+  return best;
+}
+
+// ---------- study screen
+function show() {
+  counts();
+  cur = pick();
+  $('done').hidden = !!cur; $('sent').hidden = $('hint').hidden = $('bar').hidden = !cur;
+  if (!cur) return;
+  cur.missed = new Set(); cur.checked = false;
+  renderSent();
+}
+function renderSent() {
+  const s = cur, t = s.t;
+  let html = '', p = 0, anyNew = false;
+  s.w.forEach((w, n) => {
+    if (w.o > p) html += esc(t.slice(p, w.o));
+    const isNew = w.u.some(u => !S.units[ukey(u)]);
+    anyNew = anyNew || isNew;
+    let rest = t.slice(w.o, w.o + w.l), ruby = '';
+    for (const [x, r] of w.segs) { ruby += r ? `<ruby>${esc(x)}<rt>${esc(r)}</rt></ruby>` : esc(x); rest = rest.slice(x.length); }
+    html += `<span class="w${isNew ? ' n' : ''}${s.missed.has(n) ? ' x' : ''}" data-n="${n}">${ruby}${esc(rest)}</span>`;
+    p = w.o + w.l;
+  });
+  html += esc(t.slice(p));
+  $('sent').innerHTML = html;
+  $('sent').classList.toggle('checked', s.checked);
+  $('bGo').textContent = s.checked ? 'Next' : 'Check';
+  $('bSpeak').hidden = !s.checked || !('speechSynthesis' in window);
+  $('bUndo').hidden = !prev;
+  const nm = s.missed.size;
+  $('hint').innerHTML = s.checked
+    ? (nm ? `<em>${nm} missed.</em> Tap any other word you misread, then Next.` : 'All read. Tap any word you misread, then Next.')
+    : 'Tap any word you can\'t read.' + (anyNew ? ' <b>Green</b> = a reading you haven\'t met yet.' : '');
+}
+function credit(u, ok, seen) {
+  const k = ukey(u); if (seen.has(k + ok)) return; seen.add(k + ok);
+  const t = today(), us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: t });
+  if (ok) { us.r++; us.s = us.s * .75 + .25; } else { us.w++; us.s = us.s * .6; }
+  us.t = Date.now();
+}
+function ensureCustom(w, s) {
+  if (KI.has(w.key)) return KI.get(w.key);
+  const [ww, r] = w.key.split('|');
+  const segs = w.segs.filter(([x]) => true), c = { w: ww, r, a: [], s: [[ww, r]], u: w.u, x: [], k: w.key, mine: 1 };
+  U.cards[w.key] = { w: ww, r, s: c.s, u: w.u };
+  W.push(c); KI.set(w.key, W.length - 1);
+  return W.length - 1;
+}
+function finish() {
+  const s = cur, t = today();
+  prev = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), wl: W.length, cur: s };
+  const seen = new Set(), done = new Set(), keys = [];
+  s.w.forEach((w, n) => {
+    const miss = s.missed.has(n);
+    for (const u of w.u) credit(u, !miss, seen);
+    if (!miss && !KI.has(w.key)) return;          // an unknown word you could read: readings credited, no card
+    if (done.has(w.key)) return; done.add(w.key); keys.push(w.key);
+    const i = ensureCustom(w, s), k = W[i].k;
+    if (miss && s.sid !== undefined && !(W[i].x || []).some(e => e[0] === s.sid)) {
+      const l = U.sent[k] = U.sent[k] || []; if (!l.includes(s.sid)) l.push(s.sid);
+    }
+    let st = S.words[k];
+    if (!st) {
+      st = S.words[k] = miss ? { ivl: 0, ease: 2.5, reps: 0, lapses: 1, due: t, first: t } : { ivl: 2, ease: 2.5, reps: 1, lapses: 0, due: t + 2, first: t };
+      S.day.n++;
+    } else if (miss) {
+      st.lapses++; st.ease = Math.max(1.3, st.ease - .2); st.ivl = 0; st.due = t;
+    } else if (st.due <= t) {
+      st.ivl = st.ivl === 0 ? 1 : Math.max(st.ivl + 1, Math.round(st.ivl * st.ease * (0.9 + Math.random() * 0.2)));
+      const weak = W[i].u.some(u => (S.units[ukey(u)] || {}).s < .45);
+      if (weak) st.ivl = Math.max(1, Math.round(st.ivl * .6));
+      st.ease = Math.min(3, st.ease + .05); st.reps++; st.due = t + st.ivl;
+    }
+    st.t = Date.now();
+  });
+  // the sentence may test the target's kanji reading through another word
+  if (s.target && !done.has(s.target) && S.words[s.target]) {
+    const ti = KI.get(s.target), tu = new Set(W[ti].u.map(ukey));
+    let hit = false, miss = false;
+    s.w.forEach((w, n) => { if (w.u.some(u => tu.has(ukey(u)))) { hit = true; if (s.missed.has(n)) miss = true; } });
+    const st = S.words[s.target];
+    if (miss) { st.lapses++; st.ease = Math.max(1.3, st.ease - .2); st.ivl = 0; st.due = t; }
+    else if (hit && st.due <= t) { st.ivl = st.ivl === 0 ? 1 : Math.max(st.ivl + 1, Math.round(st.ivl * st.ease)); st.reps++; st.due = t + st.ivl; }
+    else if (!hit && st.due <= t) { st.due = t; }
+    st.t = Date.now();
+    keys.push(s.target);
+  }
+  S.recent = [...(S.recent || []), s.id].slice(-150);
+  S.lastCards = [...(S.lastCards || []), keys].slice(-3);
+  S.day.done++;
+  S.log.push([Date.now(), s.id, s.missed.size]); if (S.log.length > 2000) S.log.splice(0, S.log.length - 2000);
+  save(); saveU();
+  show();
+}
+function counts() {}
+function speak() {
+  try {
+    const s = cur; let txt = '', p = 0;
+    for (const w of s.w) { txt += s.t.slice(p, w.o); let rest = s.t.slice(w.o, w.o + w.l); for (const [x, r] of w.segs) { txt += r || x; rest = rest.slice(x.length); } txt += rest; p = w.o + w.l; }
+    txt += s.t.slice(p);
+    const u = new SpeechSynthesisUtterance(txt); u.lang = 'ja-JP'; u.rate = .85; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+// ---------- progress
+function renderProgress() {
+  const byK = {};
+  for (const [k, us] of Object.entries(S.units)) { const [c, r] = k.split('|'); (byK[c] = byK[c] || []).push([r, us]); }
+  $('pWords').textContent = Object.keys(S.words).filter(k => KI.has(k)).length;
+  $('pKanji').textContent = Object.keys(byK).length; $('pReads').textContent = Object.keys(S.units).length;
+  const ks = Object.keys(byK).sort((a, b) => Math.min(...byK[a].map(x => x[1].first)) - Math.min(...byK[b].map(x => x[1].first)));
+  $('kgrid').innerHTML = ks.length ? ks.map(c => `<button type="button" class="kt" data-c="${esc(c)}"><div class="kc">${esc(c)}</div><div class="rs">${byK[c].map(([r, us]) => `<span class="${strengthClass(us.s)}">${esc(r)}</span>`).join('')}</div></button>`).join('') : '<p class="note">Nothing yet. Study a few sentences first.</p>';
+  $('kdetail').innerHTML = '';
+}
+function kanjiDetail(c) {
+  const words = Object.keys(S.words).map(k => KI.get(k)).filter(i => i !== undefined && W[i].u.some(u => u[0] === c));
+  $('kdetail').innerHTML = `<div class="kdetail"><div class="kc">${esc(c)}</div><ul>${words.map(i => `<li>${esc(W[i].w)}　${esc(W[i].r)}</li>`).join('')}</ul></div>`;
+  $('kdetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// ---------- reading view
+let RT = null, rSnap = null, rFlat = null;
+// ---------- books (chapters kept in IndexedDB, which holds far more than localStorage)
+let DB = null; const BOOKS = {};
+function idb() {
+  if (DB) return DB;
+  return DB = new Promise((ok, no) => {
+    try { const r = indexedDB.open('kanji-readings', 1); r.onupgradeneeded = () => r.result.createObjectStore('books', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }
+    catch (e) { no(e); }
+  });
+}
+async function getBook(id) {
+  if (BOOKS[id]) return BOOKS[id];
+  const db = await idb();
+  return BOOKS[id] = await new Promise((ok, no) => { const q = db.transaction('books').objectStore('books').get(id); q.onsuccess = () => ok(q.result || null); q.onerror = () => no(q.error); });
+}
+async function putBook(b) {
+  const db = await idb(); BOOKS[b.id] = b;
+  await new Promise((ok, no) => { const tx = db.transaction('books', 'readwrite'); tx.objectStore('books').put(b); tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+async function importBook(d) {
+  const old = await getBook(d.id) || { id: d.id, title: d.title, chapters: [] };
+  old.title = d.title || old.title;
+  const prog = U.bookProg[d.id] = U.bookProg[d.id] || {};
+  let added = 0, updated = 0;
+  for (const c of d.chapters) {
+    const i = old.chapters.findIndex(x => x.id === c.id);
+    if (i >= 0) { if (old.chapters[i].tokens.length !== c.tokens.length) delete prog[c.id]; old.chapters[i] = c; updated++; }
+    else { old.chapters.push(c); added++; }
+  }
+  old.chapters.sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
+  await putBook(old);
+  uploadBook(old).catch(() => { SY && (SY.pendingBooks = [...new Set([...(SY.pendingBooks || []), old.id])]); persistSY(); });
+  const meta = { id: old.id, title: old.title, chapters: old.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })) };
+  U.books = [meta, ...U.books.filter(b => b.id !== old.id)];
+  saveU();
+  return { title: old.title, added, updated };
+}
+function chapPct(bid, c) { const p = (U.bookProg[bid] || {})[c.id]; return p && c.len ? Math.round(100 * (p.done || 0) / c.len) : 0; }
+let curBook = null;
+function showBook(id) {
+  const b = U.books.find(x => x.id === id); if (!b) return;
+  curBook = id; RT = null;
+  $('rLib').hidden = true; $('rView').hidden = true; $('rBook').hidden = false;
+  $('bkTitle').textContent = b.title;
+  $('chaps').innerHTML = b.chapters.map(c => `<li><span>${esc(c.title)}<br><small>${chapPct(id, c)}% read · ${(((U.bookProg[id] || {})[c.id] || {}).tapped || []).length} words looked up</small></span><button type="button" data-ch="${esc(c.id)}">Read</button></li>`).join('');
+  window.scrollTo(0, 0);
+}
+async function openChapter(bid, cid) {
+  let b;
+  try { b = await getBook(bid); } catch (e) { b = null; }
+  const c = b && b.chapters.find(x => x.id === cid);
+  if (!c) { $('rHint').textContent = 'This chapter is not stored in this browser. Import the book file again.'; return; }
+  const p = (U.bookProg[bid] || {})[cid] || {};
+  RT = { book: bid, ch: cid, id: bid + '/' + cid, title: c.title, tokens: c.tokens, done: p.done || 0, bm: p.bm ?? null, tapped: p.tapped || [] };
+  rSnap = null; rFlat = null;
+  $('rLib').hidden = true; $('rBook').hidden = true; $('rView').hidden = false;
+  $('rTitle').textContent = c.title; $('rBack').textContent = '← Chapters';
+  $('rBm').setAttribute('aria-pressed', 'false');
+  renderReader(); window.scrollTo(0, 0);
+  const f = $('rText').querySelector('.flag') || $('rText').querySelector(`[data-i="${RT.done || 0}"]`);
+  if (f && (RT.done || RT.bm)) f.scrollIntoView({ block: 'center' });
+}
+async function importAny(raw) {
+  let d = null;
+  if (raw[0] === '{') { try { d = JSON.parse(raw); } catch (e) { d = null; } }
+  if (d && d.format === 'kanji-reader-book') {
+    try { const r = await importBook(d); $('tMsg').textContent = `"${r.title}": ${r.added} chapter${r.added === 1 ? '' : 's'} added${r.updated ? `, ${r.updated} updated` : ''}.`; }
+    catch (e) { $('tMsg').textContent = 'Could not store the book in this browser.'; }
+    renderLib(); return true;
+  }
+  if (d && d.format !== 'kanji-reader') d = null;
+  if (!d && /《[^》]+》/.test(raw)) d = aozora(raw, raw.replace(/《[^》]*》|｜/g, '').slice(0, 16) + '…');
+  if (!d) { $('tMsg').textContent = 'This text has no furigana, so the app can\'t tell the readings. Send it to Claude to turn into a reading file.'; return false; }
+  if ($('tName').value.trim()) d.title = $('tName').value.trim();
+  const x = addText(d);
+  $('tMsg').textContent = `Added "${x.title}" with ${x.tokens.filter(y => typeof y !== 'string').length} kanji words.`;
+  renderLib(); return true;
+}
+function renderLib() {
+  const T = U.texts;
+  const books = U.books.map(b => `<li><span>${esc(b.title)}<br><small>Book · ${b.chapters.length} chapter${b.chapters.length === 1 ? '' : 's'}</small></span><button type="button" data-book="${esc(b.id)}">Open</button><button type="button" data-rmbook="${esc(b.id)}">Remove</button></li>`).join('');
+  $('lib').innerHTML = (T.length || U.books.length) ? books + T.map(t => {
+    const n = t.tokens.length, pct = n ? Math.round(100 * (t.done || 0) / n) : 0;
+    return `<li><span>${esc(t.title)}<br><small>${pct}% read · ${(t.tapped || []).length} words looked up</small></span><button type="button" data-open="${esc(t.id)}">Open</button><button type="button" data-rm="${esc(t.id)}">Remove</button></li>`;
+  }).join('') : '<li><span class="note">No texts yet.</span></li>';
+}
+function aozora(text, title) {
+  const re = /｜([^《｜]+)《([^》]+)》|([一-鿿々〆ヶ]+)《([^》]+)》/g;
+  const toks = []; let p = 0, m;
+  const kh = s => s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  while ((m = re.exec(text))) {
+    if (m.index > p) toks.push(text.slice(p, m.index));
+    const t = m[1] || m[3], r = kh(m[2] || m[4]), k = t + '|' + r, d = KI.has(k) ? W[KI.get(k)] : null;
+    toks.push(d ? { t, r, s: d.s, u: d.u, k } : { t, r, s: [[t, r]], u: [[t, r, r]], k });
+    p = re.lastIndex;
+  }
+  if (p < text.length) toks.push(text.slice(p));
+  return { title, tokens: toks };
+}
+function addText(d) {
+  const t = { id: Date.now().toString(36), title: d.title || 'Untitled', tokens: d.tokens, done: 0, bm: null, tapped: [], at: Date.now() };
+  U.texts.unshift(t); saveU(); return t;
+}
+function openText(id) {
+  RT = U.texts.find(t => t.id === id); if (!RT) return;
+  $('rBack').textContent = '← Texts';
+  rSnap = null; rFlat = null;
+  $('rLib').hidden = true; $('rBook').hidden = true; $('rView').hidden = false;
+  $('rTitle').textContent = RT.title;
+  $('rBm').setAttribute('aria-pressed', 'false');
+  renderReader(); window.scrollTo(0, 0);
+  const f = $('rText').querySelector('.flag') || $('rText').querySelector(`[data-i="${RT.done || 0}"]`);
+  if (f && (RT.done || RT.bm)) f.scrollIntoView({ block: 'center' });
+}
+function renderReader() {
+  const tapped = new Set(RT.tapped || []), done = RT.done || 0;
+  $('rText').innerHTML = RT.tokens.map((t, i) => {
+    const flag = RT.bm === i ? '<span class="flag"></span>' : '', cls = i < done ? ' done' : '';
+    if (typeof t === 'string') return `${flag}<span class="p${cls}" data-i="${i}">${esc(t)}</span>`;
+    const ruby = t.s.map(([x, rt]) => rt ? `<ruby>${esc(x)}<rt>${esc(rt)}</rt></ruby>` : esc(x)).join('');
+    return `${flag}<span class="w${tapped.has(i) ? ' x' : ''}${cls}" data-i="${i}">${ruby}</span>`;
+  }).join('');
+  $('rApply').hidden = !(RT.bm != null && RT.bm > done);
+  $('rUndo').hidden = !rSnap;
+  const bm = $('rBm').getAttribute('aria-pressed') === 'true';
+  $('rText').classList.toggle('bm', bm);
+  $('rHint').textContent = bm ? 'Tap where you stopped reading.' : (RT.bm != null && RT.bm > done ? 'Bookmark placed. "Mark read" counts the words before it that you didn\'t tap as read correctly.' : 'Tap a word to see its reading.');
+}
+function flatText() {
+  if (rFlat) return rFlat;
+  let s = '', off = [];
+  for (const t of RT.tokens) { off.push(s.length); s += typeof t === 'string' ? t : t.t; }
+  return rFlat = { s, off };
+}
+function sentenceAround(i) {
+  // the sentence a reader word sits in, as a study sentence with every word's reading
+  const { s, off } = flatText(), a = off[i];
+  let st = a, en = a + RT.tokens[i].t.length;
+  while (st > 0 && !'。！？!?\n'.includes(s[st - 1])) st--;
+  while (en < s.length && !'。！？!?\n'.includes(s[en])) en++;
+  if (en < s.length && s[en] !== '\n') en++;
+  while (st < en && /\s/.test(s[st])) st++;
+  const w = [];
+  RT.tokens.forEach((t, j) => {
+    if (typeof t === 'string' || off[j] < st || off[j] + t.t.length > en) return;
+    let covered = 0; const segs = [];
+    for (const [x, r] of t.s) { segs.push([x, r || null]); covered += x.length; }
+    w.push({ o: off[j] - st, l: t.t.length, segs, u: t.u, key: t.k || (t.t + '|' + t.r) });
+  });
+  return { t: s.slice(st, en).trim(), w };
+}
+function unitHit(u, ok) {
+  const k = ukey(u), us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: today() });
+  if (ok) { us.r++; us.s = us.s * .75 + .25; } else { us.w++; us.s = us.s * .6; }
+  us.t = Date.now();
+}
+function readerMiss(i) {
+  const t = RT.tokens[i], tp = new Set(RT.tapped || []), day = today();
+  if (tp.has(i)) return;
+  rSnap = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), tapped: [...tp], wl: W.length };
+  for (const u of t.u) unitHit(u, false);
+  const key = t.k || (t.t + '|' + t.r);
+  if (!KI.has(key)) {
+    const [ww, r, segs, u] = t.b || [t.t, t.r, t.s, t.u];
+    U.cards[key] = { w: ww, r, s: segs, u };
+    W.push({ w: ww, r, a: [], s: segs, u, x: [], k: key, mine: 1 }); KI.set(key, W.length - 1);
+  }
+  let st = S.words[key];
+  if (!st) st = S.words[key] = { ivl: 0, ease: 2.5, reps: 0, lapses: 0, due: day, first: day };
+  st.lapses++; st.ease = Math.max(1.3, st.ease - .2); st.ivl = 0; st.due = day; st.t = Date.now();
+  const sent = sentenceAround(i);
+  if (sent.t.length <= 140 && sent.w.length) {
+    const l = U.sent[key] = U.sent[key] || [];
+    if (!l.some(x => typeof x === 'object' && x.t === sent.t)) l.push(sent);
+  }
+  tp.add(i); RT.tapped = [...tp];
+  save(); saveU();
+}
+function readerApply() {
+  const end = RT.bm, start = RT.done || 0, tp = new Set(RT.tapped || []), day = today();
+  if (end == null || end <= start) return;
+  const credited = new Set(), cards = new Set(); let words = 0;
+  for (let i = start; i < end; i++) {
+    const t = RT.tokens[i];
+    if (typeof t === 'string' || tp.has(i)) continue;
+    words++;
+    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); } }
+    if (t.k && KI.has(t.k) && !cards.has(t.k)) {
+      cards.add(t.k);
+      const st = S.words[t.k];
+      if (!st) S.words[t.k] = { ivl: 3, ease: 2.5, reps: 1, lapses: 0, due: day + 3, first: day, read: 1, t: Date.now() };
+      else if (st.due <= day) { st.ivl = Math.max(st.ivl + 1, Math.round(st.ivl * st.ease)); st.reps++; st.due = day + st.ivl; st.t = Date.now(); }
+    }
+  }
+  RT.done = end; RT.bm = null; rSnap = null;
+  save(); saveU(); renderReader();
+  $('rHint').textContent = `Counted ${words} words as read. The ones you tapped are waiting in Study.`;
+}
+
+// ---------- navigation
+function go(v) {
+  $('menu').hidden = true;
+  document.querySelectorAll('#menu nav [data-v]').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
+  for (const x of ['study', 'read', 'progress', 'settings']) $('v-' + x).hidden = x !== v;
+  if (v === 'study') show();
+  if (v === 'progress') renderProgress();
+  if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
+  if (v === 'settings') { $('oSkip').value = S.opt.skip; skipLabel(); syUI(); }
+  window.scrollTo(0, 0);
+}
+function skipLabel() { const w = W[+S.opt.skip]; $('oSkipW').textContent = w ? `starts at ${w.w}` : ''; }
+
+// ---------- events
+$('menuBtn').onclick = () => { counts(); $('menu').hidden = false; };
+$('menuClose').onclick = () => $('menu').hidden = true;
+$('menu').onclick = e => { if (e.target.id === 'menu') $('menu').hidden = true; const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); };
+$('sent').onclick = e => {
+  const el = e.target.closest('.w'); if (!el || !cur) return;
+  const n = +el.dataset.n;
+  if (cur.missed.has(n)) cur.missed.delete(n); else cur.missed.add(n);
+  renderSent();
+};
+$('bGo').onclick = () => { if (!cur) return; if (!cur.checked) { cur.checked = true; renderSent(); } else finish(); };
+$('bSpeak').onclick = speak;
+$('bUndo').onclick = () => {
+  if (!prev) return;
+  S = JSON.parse(prev.S); U.cards = JSON.parse(prev.cards); U.sent = JSON.parse(prev.sent);
+  while (W.length > prev.wl) KI.delete(W.pop().k);
+  cur = prev.cur; cur.checked = true; prev = null; save(); saveU(); counts(); renderSent();
+};
+document.addEventListener('keydown', e => {
+  if ($('v-study').hidden || !$('menu').hidden || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); $('bGo').click(); }
+});
+$('kgrid').onclick = e => { const b = e.target.closest('.kt'); if (b) kanjiDetail(b.dataset.c); };
+$('oSkip').oninput = e => { S.opt.skip = Math.max(0, Math.min(W.length - 1, +e.target.value || 0)); S.optT = Date.now(); save(); skipLabel(); };
+$('bFile').onclick = () => $('tFile').click();
+$('tFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; e.target.value = '';
+  $('tMsg').textContent = 'Reading file…';
+  const raw = (await f.text()).trim();
+  if (/\.json$/i.test(f.name) || raw[0] === '{') { await importAny(raw); return; }  // reading files go straight in
+  $('tText').value = raw; $('tMsg').textContent = ''; if (!$('tName').value) $('tName').value = f.name.replace(/\.txt$/i, '');
+};
+$('bImport').onclick = async () => {
+  const t = $('tText').value.trim(); if (!t) { $('tMsg').textContent = 'Paste some text or load a file first.'; return; }
+  if (await importAny(t)) { $('tText').value = ''; $('tName').value = ''; }
+};
+$('lib').onclick = e => {
+  const o = e.target.closest('[data-open]'), rm = e.target.closest('[data-rm]'), bk = e.target.closest('[data-book]'), rb = e.target.closest('[data-rmbook]');
+  if (o) openText(o.dataset.open);
+  if (bk) showBook(bk.dataset.book);
+  if (rb) {
+    if (rb.dataset.armed !== '1') { rb.dataset.armed = '1'; rb.textContent = 'Tap to confirm'; return; }
+    const id = rb.dataset.rmbook; U.books = U.books.filter(x => x.id !== id); delete U.bookProg[id]; delete BOOKS[id]; saveU();
+    idb().then(db => db.transaction('books', 'readwrite').objectStore('books').delete(id)).catch(() => {});
+    renderLib();
+  }
+  if (rm) {
+    if (rm.dataset.armed !== '1') { rm.dataset.armed = '1'; rm.textContent = 'Tap to confirm'; return; }
+    U.texts = U.texts.filter(x => x.id !== rm.dataset.rm); saveU(); renderLib();
+  }
+};
+$('bSample').onclick = async () => {
+  try { const d = await (await fetch('data/sample-reader.json')).json(); openText(addText(d).id); }
+  catch (e) { $('tMsg').textContent = 'Could not load the sample.'; }
+};
+$('rBack').onclick = () => { const b = RT && RT.book; saveU(); RT = null; if (b) { showBook(b); return; } $('rView').hidden = true; $('rLib').hidden = false; renderLib(); };
+$('bkBack').onclick = () => { curBook = null; $('rBook').hidden = true; $('rLib').hidden = false; renderLib(); };
+$('chaps').onclick = e => { const b = e.target.closest('[data-ch]'); if (b) openChapter(curBook, b.dataset.ch); };
+$('rBm').onclick = () => { $('rBm').setAttribute('aria-pressed', $('rBm').getAttribute('aria-pressed') !== 'true'); renderReader(); };
+$('rApply').onclick = readerApply;
+$('rUndo').onclick = () => {
+  if (!rSnap) return;
+  S = JSON.parse(rSnap.S); U.cards = JSON.parse(rSnap.cards); U.sent = JSON.parse(rSnap.sent); RT.tapped = rSnap.tapped;
+  while (W.length > rSnap.wl) KI.delete(W.pop().k);
+  rSnap = null; save(); saveU(); renderReader();
+};
+$('rText').onclick = e => {
+  const el = e.target.closest('[data-i]'); if (!el) return;
+  const i = +el.dataset.i;
+  if ($('rBm').getAttribute('aria-pressed') === 'true') {
+    if (i < (RT.done || 0)) { $('rHint').textContent = 'That part is already marked as read.'; return; }
+    RT.bm = i; $('rBm').setAttribute('aria-pressed', 'false'); saveU(); renderReader(); return;
+  }
+  if (!el.classList.contains('w')) return;
+  if (el.classList.contains('x')) { el.classList.remove('x'); return; }
+  if ((RT.tapped || []).includes(i)) { el.classList.add('x'); return; }
+  readerMiss(i); el.classList.add('x'); $('rUndo').hidden = false;
+};
+const backup = () => JSON.stringify({ app: 'kanji-readings', at: new Date().toString(), S, U });
+$('bExport').onclick = async () => {
+  try { await navigator.clipboard.writeText(backup()); $('bkMsg').textContent = 'Backup copied. Paste it somewhere safe, like a note.'; }
+  catch (e) { $('bkText').value = backup(); $('bkText').select(); $('bkMsg').textContent = 'Copy blocked here: the backup is in the box below, select and copy it.'; }
+};
+$('bDl').onclick = () => {
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([backup()], { type: 'application/json' })); a.download = 'kanji-readings-backup.json'; a.click(); }
+  catch (e) { $('bkMsg').textContent = 'Downloads are blocked here. Use Copy backup.'; }
+};
+$('bRestore').onclick = async () => {
+  try { const d = JSON.parse($('bkText').value); if (!d.S || !d.S.words) throw 0; S = d.S; U = norm(d.U || U); await migrate(); addCustom(); save(); saveU(); $('bkMsg').textContent = 'Restored.'; $('bkText').value = ''; }
+  catch (e) { $('bkMsg').textContent = "That doesn't look like a backup from this app."; }
+};
+let resetArm = 0;
+$('bReset').onclick = () => {
+  if (Date.now() - resetArm > 4000) { resetArm = Date.now(); $('bkMsg').textContent = 'Tap Reset again within 4 seconds to erase all progress.'; return; }
+  S = fresh(); save(); $('bkMsg').textContent = 'Progress reset.'; resetArm = 0;
+};
+
+// ---------- sync through a secret GitHub gist
+const SKEY = 'kr_sync_v1', API = 'https://api.github.com', GDESC = 'kanji-readings sync (do not edit)';
+let SY = load(SKEY, null), syTimer = null, syBusy = false;
+function syMsg(t) { $('syState').textContent = t; }
+function syUI() {
+  const on = !!(SY && SY.gist);
+  $('syForm').hidden = on; $('syBtns').hidden = !on;
+  if (on && !syBusy) syMsg(SY.last ? `Connected. Last synced ${new Date(SY.last).toLocaleString()}.` : 'Connected.');
+  if (!on) syMsg('Not connected. Your progress and books stay in this browser.');
+}
+async function gh(path, opt = {}) {
+  const r = await fetch(API + path, { ...opt, headers: { Authorization: 'Bearer ' + SY.tok, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+  if (r.status === 401) throw new Error('GitHub refused the token. It may have expired: make a new one and connect again.');
+  if (r.status === 403 || r.status === 404) throw new Error('The token can\'t use gists. Check that Gists is set to Read and write.');
+  if (!r.ok) throw new Error('GitHub answered ' + r.status + '.');
+  return r.status === 204 ? null : r.json();
+}
+async function fileText(f) { return f.truncated ? (await fetch(f.raw_url)).text() : f.content; }
+const newer = (a, b) => ((a && a.t) || 0) >= ((b && b.t) || 0) ? a : b;
+function mergeState(R) {
+  // keep, word by word and reading by reading, whichever device touched it last
+  const rS = R.S || {}, rU = R.U || {};
+  for (const [k, v] of Object.entries(rS.words || {})) S.words[k] = S.words[k] ? newer(S.words[k], v) : v;
+  for (const [k, v] of Object.entries(rS.units || {})) S.units[k] = S.units[k] ? newer(S.units[k], v) : v;
+  if ((rS.optT || 0) > (S.optT || 0)) { S.opt = rS.opt; S.optT = rS.optT; }
+  U.cards = { ...(rU.cards || {}), ...U.cards };
+  for (const [k, l] of Object.entries(rU.sent || {})) {
+    const mine = U.sent[k] = U.sent[k] || [], seen = new Set(mine.map(x => JSON.stringify(x)));
+    for (const x of l) if (!seen.has(JSON.stringify(x))) mine.push(x);
+  }
+  for (const b of (rU.books || [])) {
+    const m = U.books.find(x => x.id === b.id);
+    if (!m) U.books.push(b); else if (b.chapters.length > m.chapters.length) m.chapters = b.chapters;
+  }
+  for (const [bid, chs] of Object.entries(rU.bookProg || {})) {
+    const mine = U.bookProg[bid] = U.bookProg[bid] || {};
+    for (const [cid, p] of Object.entries(chs)) {
+      const m = mine[cid];
+      if (!m) { mine[cid] = p; continue; }
+      const tapped = [...new Set([...(m.tapped || []), ...(p.tapped || [])])];
+      mine[cid] = (p.done || 0) > (m.done || 0) ? { ...p, tapped } : { ...m, tapped };
+    }
+  }
+  for (const t of (rU.texts || [])) {
+    const m = U.texts.find(x => x.id === t.id);
+    if (!m) { U.texts.push(t); continue; }
+    m.done = Math.max(m.done || 0, t.done || 0); m.tapped = [...new Set([...(m.tapped || []), ...(t.tapped || [])])];
+  }
+  addCustom();
+}
+async function syncNow(first) {
+  if (!SY || !SY.gist || syBusy) return;
+  syBusy = true; syMsg('Syncing…');
+  try {
+    const g = await gh('/gists/' + SY.gist);
+    const f = g.files['progress.json'];
+    if (f) mergeState(JSON.parse(await fileText(f)));
+    // books: download ones this browser lacks (or has fewer chapters of), upload ones the gist lacks
+    for (const b of U.books) {
+      const bf = g.files['book-' + b.id + '.json'];
+      let have = null; try { have = await getBook(b.id); } catch (e) {}
+      const haveN = have ? have.chapters.length : 0;
+      if (bf && haveN < b.chapters.length) {
+        const book = JSON.parse(await fileText(bf));
+        if (book.chapters.length > haveN) { await putBook(book); b.chapters = book.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })); }
+        (SY.up = SY.up || {})[b.id] = bookSig(book);
+      } else if (have && (!bf || (SY.up || {})[b.id] !== bookSig(have))) {
+        await uploadBook(have, true);
+      }
+    }
+    SY.pendingBooks = [];
+    save0(); saveU();
+    await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { 'progress.json': { content: JSON.stringify({ app: 'kanji-readings', at: Date.now(), S, U }) } } }) });
+    SY.last = Date.now(); persistSY();
+    syBusy = false; syUI();
+    if (first && !$('v-study').hidden) show();
+    if (!$('v-read').hidden && !RT) renderLib();
+  } catch (e) { syBusy = false; syMsg('Sync failed: ' + e.message); }
+}
+async function uploadBook(b, inSync) {
+  if (!SY || !SY.gist) return;
+  if (!inSync && syBusy) { SY.pendingBooks = [...new Set([...(SY.pendingBooks || []), b.id])]; persistSY(); return; }
+  await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { ['book-' + b.id + '.json']: { content: JSON.stringify(b) } } }) });
+  (SY.up = SY.up || {})[b.id] = bookSig(b); persistSY();
+}
+const bookSig = b => b.chapters.map(c => c.id + ':' + c.tokens.length).join(',');
+function persistSY() { try { if (SY) localStorage.setItem(SKEY, JSON.stringify(SY)); else localStorage.removeItem(SKEY); } catch (e) {} }
+function save0() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function syncSoon() { if (!SY || !SY.gist) return; clearTimeout(syTimer); syTimer = setTimeout(() => syncNow(false), 15000); }
+async function connect(tok) {
+  SY = { tok }; syBusy = true; syMsg('Connecting…');
+  try {
+    let gist = null;
+    for (let page = 1; page <= 5 && !gist; page++) {
+      const list = await gh('/gists?per_page=100&page=' + page);
+      gist = list.find(x => x.description === GDESC);
+      if (list.length < 100) break;
+    }
+    if (!gist) gist = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: GDESC, public: false, files: { 'progress.json': { content: JSON.stringify({ app: 'kanji-readings', at: Date.now(), S, U }) } } }) });
+    SY.gist = gist.id; persistSY(); syBusy = false;
+    await syncNow(true);
+  } catch (e) { syBusy = false; SY = null; persistSY(); syUI(); syMsg(e instanceof TypeError ? 'Can\'t reach GitHub from here. Sync works in the GitHub Pages version of the app, not in this preview.' : 'Could not connect: ' + e.message); }
+}
+$('syGo').onclick = () => { const t = $('syTok').value.trim(); if (!t) { syMsg('Paste your token first.'); return; } $('syTok').value = ''; connect(t); };
+$('syNow').onclick = () => syncNow(true);
+$('syOff').onclick = () => { SY = null; persistSY(); syUI(); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && syTimer) { clearTimeout(syTimer); syTimer = null; syncNow(false); } });
+
+// ---------- boot
+function norm(u) { u = u || {}; u.v = u.v || 2; u.books = u.books || []; u.bookProg = u.bookProg || {}; u.texts = u.texts || []; u.cards = u.cards || {}; u.sent = u.sent || {}; u.sources = u.sources || []; u.ex = u.ex || {}; return u; }
+function addCustom() { for (const [k, c] of Object.entries(U.cards)) if (!KI.has(k)) { W.push({ ...c, a: [], x: [], k, mine: 1 }); KI.set(k, W.length - 1); } }
+async function migrate() {
+  // v1 kept progress by list position; v2 keys it by word|reading
+  if (S.v === 2) return;
+  let old = [];
+  try { old = await (await fetch('data/legacy-v1.json')).json(); } catch (e) {}
+  const n = {}; for (const [k, v] of Object.entries(S.words || {})) { const key = /^\d+$/.test(k) ? old[+k] : k; if (key) n[key] = v; }
+  S.words = n; S.v = 2; save();
+}
+async function getJSON(url, onBytes) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
+  if (!r.body || !r.body.getReader) return r.json();
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(n); }
+  return JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
+}
+(async () => {
+  S = load(KEY, null) || fresh(); S.opt = Object.assign(fresh().opt, S.opt || {}); S.recent = S.recent || []; S.log = S.log || [];
+  U = norm(load(UKEY, null));
+  let a = 0, b = 0; const pct = () => $('loadPct').textContent = ((a + b) / 1048576).toFixed(1) + ' MB';
+  try {
+    [W, SENT] = await Promise.all([getJSON('data/words.json', n => { a = n; pct(); }), getJSON('data/sentences.json', n => { b = n; pct(); })]);
+  } catch (e) { $('loading').textContent = 'Could not load the word list. Check your connection and reload.'; return; }
+  W.forEach((w, i) => { w.k = w.w + '|' + w.r; KI.set(w.k, i); });
+  await migrate(); addCustom();
+  $('loading').hidden = true;
+  try { if (window.top !== window) $('bDl').hidden = true; } catch (e) { $('bDl').hidden = true; }
+  go('study');
+  if (SY && SY.gist) syncNow(true);
+})();
+}
+</script>
+</body>
+</html>
