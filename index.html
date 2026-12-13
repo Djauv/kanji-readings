@@ -79,7 +79,7 @@ h2{font-size:20px;margin:22px 0 4px}
     <button type="button" class="go" id="bGo">Check</button>
     <button type="button" class="lite" id="bSpeak" hidden>Listen</button>
   </div>
-  <div class="empty" id="done" hidden><div class="big">お疲れ様！</div>You've been through every word in the deck. Reviews come back as they fall due.</div>
+  <div class="empty" id="done" hidden><div class="big">お疲れ様！</div><span id="doneMsg"></span></div>
 </section>
 
 <style>
@@ -176,6 +176,10 @@ h2{font-size:20px;margin:22px 0 4px}
 .set{display:grid;gap:4px;padding:14px 0;border-bottom:1px solid var(--line)}
 .set label{font-weight:700}
 .set .note{margin:0}
+.chk{display:flex;gap:10px;align-items:flex-start;padding:8px 0;font-weight:400}
+.chk input{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--btn)}
+.chk small{display:block;color:var(--soft)}
+.chk.sub{padding:0 0 8px 32px}
 #bkText{width:100%;min-height:90px;font-size:13px;font-family:ui-monospace,monospace}
 .danger{color:var(--red)}
 .credits{font-size:13px;color:var(--soft);margin-top:24px}
@@ -184,6 +188,10 @@ h2{font-size:20px;margin:22px 0 4px}
 <section id="v-settings" hidden>
   <h2 style="margin-top:0">Settings</h2>
   <div class="set"><label for="oSkip">Skip the most common words</label><p class="note">If the first few hundred words are easy for you, start new words further down the frequency list.</p><div class="row"><input type="number" id="oSkip" min="0" max="2900" step="50" inputmode="numeric" style="width:110px"><span class="note" id="oSkipW"></span></div></div>
+  <div class="set"><label>Sentence sources</label>
+    <p class="note">Where Study takes its sentences from.</p>
+    <div id="srcList"></div>
+  </div>
   <div class="set" id="syncSet"><label for="syTok">Sync across devices</label>
     <p class="note" id="syState">Not connected. Your progress and books stay in this browser.</p>
     <div id="syForm">
@@ -236,11 +244,80 @@ function tSent(sid) {
   const [t, ws] = SENT[sid];
   return { id: 'T' + sid, sid, t, w: ws.map(([o, l, segs, u, d, key]) => ({ o, l, segs: segs.map(([x, r]) => [x, r || null]), u, key: d >= 0 ? W[d].k : key })) };
 }
+// sources the person turned on in Settings (Tatoeba on, books and texts on, by default)
+const srcOn = id => { const v = (S.opt.src || {})[id]; return v === undefined ? true : v; };
+function userSentOn(s) {
+  if (typeof s === 'number') return srcOn('tatoeba');
+  if (s.src) return srcOn(s.src);
+  return U.books.some(b => srcOn('book:' + b.id)) || U.texts.some(t => srcOn('text:' + t.id));
+}
 function sentencesFor(i) {
   const w = W[i], out = [];
-  for (const e of (w.x || [])) out.push('T' + e[0]);
-  (U.sent[w.k] || []).forEach((s, n) => out.push(typeof s === 'number' ? 'T' + s : 'U' + n + '|' + w.k));
+  if (srcOn('tatoeba')) for (const e of (w.x || [])) out.push('T' + e[0]);
+  (U.sent[w.k] || []).forEach((s, n) => { if (userSentOn(s)) out.push(typeof s === 'number' ? 'T' + s : 'U' + n + '|' + w.k); });
+  for (const b of (BIDX.byKey.get(w.k) || [])) out.push(b);
   return [...new Set(out)];
+}
+// ---------- sentences straight from your books and texts
+let BIDX = { byKey: new Map(), byUnit: new Map(), sent: new Map() };
+const ENDS = '。！？!?⁉‼♪';
+function textSentences(tokens, idBase, src, limit) {
+  const out = []; let cur = { t: '', w: [] }, depth = 0;
+  const flush = () => {
+    const lead = cur.t.length - cur.t.trimStart().length, t = cur.t.trim();
+    if (t.length >= 5 && t.length <= 140 && cur.w.length)
+      out.push({ id: idBase + out.length, t, src, w: cur.w.map(w => ({ ...w, o: w.o - lead })).filter(w => w.o >= 0 && w.o + w.l <= t.length) });
+    cur = { t: '', w: [] };
+  };
+  const n = Math.min(tokens.length, limit);
+  for (let i = 0; i < n; i++) {
+    const tk = tokens[i];
+    if (typeof tk === 'string') {
+      for (let j = 0; j < tk.length; j++) {
+        const c = tk[j];
+        if (c === '\n') { flush(); depth = 0; continue; }
+        cur.t += c;
+        // split at sentence ends, but keep a quote or thought in brackets whole
+        if ('「『（【'.includes(c)) depth++;
+        else if ('」』）】'.includes(c)) { depth = Math.max(0, depth - 1); if (!depth) flush(); }
+        else if (!depth && ENDS.includes(c) && !ENDS.includes(tk[j + 1] || '')) flush();
+      }
+    } else {
+      cur.w.push({ o: cur.t.length, l: tk.t.length, segs: tk.s.map(([x, r]) => [x, r || null]), u: tk.u, key: tk.k || (tk.t + '|' + tk.r) });
+      cur.t += tk.t;
+    }
+  }
+  if (n === tokens.length) flush();
+  return out;
+}
+async function buildBookIndex() {
+  const idx = { byKey: new Map(), byUnit: new Map(), sent: new Map() };
+  const add = s => {
+    idx.sent.set(s.id, s);
+    for (const w of s.w) {
+      let a = idx.byKey.get(w.key); if (!a) idx.byKey.set(w.key, a = []); a.push(s.id);
+      for (const u of w.u) { const k = ukey(u); let b = idx.byUnit.get(k); if (!b) idx.byUnit.set(k, b = []); if (b[b.length - 1] !== s.id) b.push(s.id); }
+    }
+  };
+  const readOnly = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
+  for (const meta of U.books) {
+    if (!srcOn('book:' + meta.id)) continue;
+    let b = null; try { b = await getBook(meta.id); } catch (e) {}
+    if (!b) continue;
+    const prog = U.bookProg[meta.id] || {};
+    for (const ch of b.chapters) {
+      const limit = readOnly('book:' + meta.id) ? ((prog[ch.id] || {}).done || 0) : Infinity;
+      if (!limit) continue;
+      textSentences(ch.tokens, 'B' + meta.id + '/' + ch.id + '#', 'book:' + meta.id, limit).forEach(add);
+    }
+  }
+  for (const t of U.texts) {
+    if (!srcOn('text:' + t.id)) continue;
+    const limit = readOnly('text:' + t.id) ? (t.done || 0) : Infinity;
+    if (!limit) continue;
+    textSentences(t.tokens, 'X' + t.id + '#', 'text:' + t.id, limit).forEach(add);
+  }
+  BIDX = idx;
 }
 let UIDX = null;
 function unitIndex() {
@@ -252,12 +329,16 @@ function unitIndex() {
 }
 function candidates(i) {
   // the word's own sentences plus any sentence that uses one of its kanji readings
-  const out = new Set(sentencesFor(i)), idx = unitIndex();
-  for (const u of W[i].u) for (const sid of (idx.get(ukey(u)) || [])) out.add('T' + sid);
+  const out = new Set(sentencesFor(i)), idx = unitIndex(), tat = srcOn('tatoeba');
+  for (const u of W[i].u) {
+    if (tat) for (const sid of (idx.get(ukey(u)) || [])) out.add('T' + sid);
+    for (const id of (BIDX.byUnit.get(ukey(u)) || [])) out.add(id);
+  }
   return [...out];
 }
 function getSent(id) {
   if (id[0] === 'T') return tSent(+id.slice(1));
+  if (id[0] === 'B' || id[0] === 'X') { const s = BIDX.sent.get(id); return s ? { ...s, w: s.w } : null; }
   const bar = id.indexOf('|'), n = +id.slice(1, bar), k = id.slice(bar + 1);
   const s = (U.sent[k] || [])[n];
   return s && typeof s === 'object' ? { id, ...s } : null;
@@ -300,6 +381,10 @@ function show() {
   counts();
   cur = pick();
   $('done').hidden = !!cur; $('sent').hidden = $('hint').hidden = $('bar').hidden = !cur;
+  const anyOn = srcOn('tatoeba') || U.books.some(b => srcOn('book:' + b.id)) || U.texts.some(t => srcOn('text:' + t.id));
+  $('doneMsg').textContent = !anyOn ? 'No sentence sources are turned on. Pick some in Settings › Sentence sources.'
+    : !srcOn('tatoeba') ? (BIDX.sent.size ? 'Nothing is due from the parts of your books you\'ve read. Read further, or turn on more sources in Settings › Sentence sources.' : 'Your books have no read parts yet. Read and bookmark a chapter, or allow unread parts in Settings › Sentence sources.')
+    : 'You\'ve been through every word in the deck. Reviews come back as they fall due.';
   if (!cur) return;
   cur.missed = new Set(); cur.checked = false;
   renderSent();
@@ -563,7 +648,7 @@ function sentenceAround(i) {
     for (const [x, r] of t.s) { segs.push([x, r || null]); covered += x.length; }
     w.push({ o: off[j] - st, l: t.t.length, segs, u: t.u, key: t.k || (t.t + '|' + t.r) });
   });
-  return { t: s.slice(st, en).trim(), w };
+  return { t: s.slice(st, en).trim(), w, src: RT.book ? 'book:' + RT.book : 'text:' + RT.id };
 }
 function unitHit(u, ok) {
   const k = ukey(u), us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: today() });
@@ -618,12 +703,26 @@ function go(v) {
   $('menu').hidden = true;
   document.querySelectorAll('#menu nav [data-v]').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
   for (const x of ['study', 'read', 'progress', 'settings']) $('v-' + x).hidden = x !== v;
-  if (v === 'study') show();
+  if (v === 'study') { cur = null; buildBookIndex().catch(() => {}).then(show); }
   if (v === 'progress') renderProgress();
   if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
-  if (v === 'settings') { $('oSkip').value = S.opt.skip; skipLabel(); syUI(); }
+  if (v === 'settings') { $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
 }
+function renderSrc() {
+  const rows = [['tatoeba', 'Example sentences (Tatoeba)', 'Built in: 16,000 sentences chosen for the 3,000 most common words']]
+    .concat(U.books.map(b => ['book:' + b.id, b.title, 'Book · ' + b.chapters.length + ' chapters']))
+    .concat(U.texts.map(t => ['text:' + t.id, t.title, 'Text']));
+  const ro = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
+  $('srcList').innerHTML = rows.map(([id, name, sub]) => `<label class="chk"><input type="checkbox" data-src="${esc(id)}"${srcOn(id) ? ' checked' : ''}><span>${esc(name)}<small>${esc(sub)}</small></span></label>` +
+    (id === 'tatoeba' ? '' : `<label class="chk sub"${srcOn(id) ? '' : ' hidden'}><input type="checkbox" data-ro="${esc(id)}"${ro(id) ? ' checked' : ''}><span>Only parts I've already read<small>Avoids spoilers. Turn off to use the whole thing.</small></span></label>`)).join('');
+}
+$('srcList').onchange = e => {
+  const c = e.target.closest('[data-src]'), r = e.target.closest('[data-ro]');
+  if (c) { S.opt.src = { ...(S.opt.src || {}), [c.dataset.src]: c.checked }; renderSrc(); }
+  if (r) S.opt.ro = { ...(S.opt.ro || {}), [r.dataset.ro]: r.checked };
+  S.optT = Date.now(); save();
+};
 function skipLabel() { const w = W[+S.opt.skip]; $('oSkipW').textContent = w ? `starts at ${w.w}` : ''; }
 
 // ---------- events
