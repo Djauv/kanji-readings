@@ -21,7 +21,9 @@ PREFER = {'私': 'わたし', '明日': 'あした', '日本': 'にほん', '一
 KNUM = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
 def parse_num(s):
     s = ''.join(str(jlib.NUMV[c]) if c in jlib.NUMV and not c.isascii() and c not in '十' and c not in KNUM else c for c in s)
-    if s.isdigit(): return int(s)
+    if s.isdigit():
+        try: return int(s)
+        except ValueError: return None
     if s == '何': return 'q'
     n, cur = 0, 0
     for c in s:
@@ -46,13 +48,36 @@ def num_counter_reading(n, ctr, r):
 
 RUBY = re.compile(r'｜([^《｜]+)《([^》]+)》|([一-鿿々〆ヶ]+)《([^》]+)》')
 
+_TG = fugashi.Tagger()
+def fits(run, rd):
+    if len(run) == 1:
+        rs = jlib.KD.get(run, {}).get('r', set())
+        return rd in rs or base_reading(run, rd) in rs
+    return bool(jlib.split_run(run, rd))
+
 def strip_ruby(text):
     out, spans, p = [], {}, 0
     pos = 0
     for m in RUBY.finditer(text):
         out.append(text[p:m.start()]); pos += m.start() - p
         base = m.group(1) or m.group(3); rd = kata2hira(m.group(2) or m.group(4))
-        spans[(pos, pos + len(base))] = rd
+        if m.group(3) and len(base) > 1:
+            # unmarked ruby on a long kanji run may belong only to its last kanji (緊迫感溢《あふ》れる):
+            # use the shortest tail whose kanji readings fit; otherwise the whole run
+            k = next((kk for kk in range(1, len(base)) if fits(base[-kk:], rd)), len(base))
+            if k < len(base):
+                # only split if the tokenizer also sees a word boundary there (緊迫感|溢れる, not 彷|徨わ)
+                follow = RUBY.sub(lambda mm: mm.group(1) or mm.group(3), text[m.end():m.end() + 8])
+                cut, at = len(base) - k, 0
+                bounds = set()
+                for w in _TG(base + follow): bounds.add(at); at += len(w.surface)
+                if cut not in bounds: k = len(base)
+            if k < len(base):
+                out.append(base[:-k]); pos += len(base) - k
+                base = base[-k:]
+        if all(('\u3041' <= c <= '\u309f') or c == 'ー' for c in rd) and has_kanji(base):
+            spans[(pos, pos + len(base))] = rd
+        # otherwise it is a gloss (kanji or Latin under a meaning-ruby): keep the base text, drop the ruby
         out.append(base); pos += len(base); p = m.end()
     out.append(text[p:])
     return ''.join(out), spans
@@ -145,6 +170,10 @@ def main(src, dst, title):
         if not idx: continue
         a, b = idx[0], idx[-1]
         st, en = merged[a][1], merged[b][1] + len(merged[b][0])
+        if len(idx) > 1 and st == rs and en > re_ and kana_only(text[re_:en]):
+            surf = text[st:en]; extra = kata2hira(text[re_:en])
+            merged[a:b+1] = [[surf, st, rr + extra, surf, rr + extra, '名詞', 'ruby']]
+            continue
         if len(idx) > 1 and st == rs and en == re_:
             surf = text[st:en]
             merged[a:b+1] = [[surf, st, rr, surf, rr, '名詞', 'ruby']]
@@ -173,6 +202,7 @@ def main(src, dst, title):
     out, p, unknown = [], 0, 0
     for surf, st, rd, lem, lrd, p1, p2 in merged:
         if st > p: out.append(text[p:st])
+        if surf in FIX and p2 in ('split', 'ruby') or (surf in FIX and len(surf) == 1): rd = FIX[surf]
         if not has_kanji(surf) or not rd:
             out.append(surf)
         else:
