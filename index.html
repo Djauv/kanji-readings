@@ -180,6 +180,7 @@ h2{font-size:20px;margin:22px 0 4px}
 .chk input{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--btn)}
 .chk small{display:block;color:var(--soft)}
 .chk.sub{padding:0 0 8px 32px}
+.chk .cnt{color:var(--btn);font-weight:500}
 #bkText{width:100%;min-height:90px;font-size:13px;font-family:ui-monospace,monospace}
 .danger{color:var(--red)}
 .credits{font-size:13px;color:var(--soft);margin-top:24px}
@@ -729,17 +730,40 @@ function go(v) {
   window.scrollTo(0, 0);
 }
 function renderSrc() {
-  const rows = [['tatoeba', 'Example sentences (Tatoeba)', 'Built in: 16,000 sentences chosen for the 3,000 most common words']]
+  const rows = [['tatoeba', 'Example sentences (Tatoeba)', 'Built in, chosen for the 3,000 most common words']]
     .concat(U.books.map(b => ['book:' + b.id, b.title, 'Book · ' + b.chapters.length + ' chapters']))
     .concat(U.texts.map(t => ['text:' + t.id, t.title, 'Text']));
   const ro = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
-  $('srcList').innerHTML = rows.map(([id, name, sub]) => `<label class="chk"><input type="checkbox" data-src="${esc(id)}"${srcOn(id) ? ' checked' : ''}><span>${esc(name)}<small>${esc(sub)}</small></span></label>` +
+  $('srcList').innerHTML = rows.map(([id, name, sub]) => `<label class="chk"><input type="checkbox" data-src="${esc(id)}"${srcOn(id) ? ' checked' : ''}><span>${esc(name)}<small>${esc(sub)}</small><small class="cnt" data-cnt="${esc(id)}">Counting sentences…</small></span></label>` +
     (id === 'tatoeba' ? '' : `<label class="chk sub"${srcOn(id) ? '' : ' hidden'}><input type="checkbox" data-ro="${esc(id)}"${ro(id) ? ' checked' : ''}><span>Only parts I've already read<small>Avoids spoilers. Turn off to use the whole thing.</small></span></label>`)).join('');
+  countSources(ro);
+}
+async function countSources(ro) {
+  // how many sentences each source gives Study right now (books: read parts only, if that is on)
+  const put = (id, txt) => { const el = document.querySelector(`[data-cnt="${CSS.escape(id)}"]`); if (el) el.textContent = txt; };
+  const fmt = n => n.toLocaleString();
+  put('tatoeba', fmt(SENT.length) + ' sentences');
+  const line = (id, all, read) => ro(id) ? `${fmt(read)} sentences from the parts you've read (${fmt(all)} in all)` : `${fmt(all)} sentences`;
+  for (const t of U.texts) {
+    const all = textSentences(t.tokens, '', '', Infinity).length, read = t.done ? textSentences(t.tokens, '', '', t.done).length : 0;
+    put('text:' + t.id, line('text:' + t.id, all, read));
+  }
+  for (const meta of U.books) {
+    let b = null; try { b = await getBook(meta.id); } catch (e) {}
+    if (!b) { put('book:' + meta.id, 'Not stored in this browser yet'); continue; }
+    const prog = U.bookProg[meta.id] || {}; let all = 0, read = 0;
+    for (const ch of b.chapters) {
+      all += textSentences(ch.tokens, '', '', Infinity).length;
+      const d = (prog[ch.id] || {}).done || 0;
+      if (d) read += textSentences(ch.tokens, '', '', d).length;
+    }
+    put('book:' + meta.id, line('book:' + meta.id, all, read));
+  }
 }
 $('srcList').onchange = e => {
   const c = e.target.closest('[data-src]'), r = e.target.closest('[data-ro]');
   if (c) { S.opt.src = { ...(S.opt.src || {}), [c.dataset.src]: c.checked }; renderSrc(); }
-  if (r) S.opt.ro = { ...(S.opt.ro || {}), [r.dataset.ro]: r.checked };
+  if (r) { S.opt.ro = { ...(S.opt.ro || {}), [r.dataset.ro]: r.checked }; renderSrc(); }
   S.optT = Date.now(); save();
 };
 function skipLabel() { const w = W[+S.opt.skip]; $('oSkipW').textContent = w ? `starts at ${w.w}` : ''; }
