@@ -180,6 +180,7 @@ h2{font-size:20px;margin:22px 0 4px}
 .chk input{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--btn)}
 .chk small{display:block;color:var(--soft)}
 .chk.sub{padding:0 0 8px 32px}
+.srctot{margin:6px 0 0;padding:10px 12px;border-radius:10px;background:var(--panel);font-weight:500;white-space:pre-line}
 .chk .cnt{color:var(--btn);font-weight:500;white-space:pre-line}
 #bkText{width:100%;min-height:90px;font-size:13px;font-family:ui-monospace,monospace}
 .danger{color:var(--red)}
@@ -192,6 +193,7 @@ h2{font-size:20px;margin:22px 0 4px}
   <div class="set"><label>Sentence sources</label>
     <p class="note">Where Study takes its sentences from.</p>
     <div id="srcList"></div>
+    <p class="srctot" id="srcTotal"></p>
   </div>
   <div class="set" id="syncSet"><label for="syTok">Sync across devices</label>
     <p class="note" id="syState">Not connected. Your progress and books stay in this browser.</p>
@@ -743,20 +745,26 @@ async function countSources(ro) {
   const put = (id, txt) => { const el = document.querySelector(`[data-cnt="${CSS.escape(id)}"]`); if (el) el.textContent = txt; };
   const fmt = n => n.toLocaleString();
   const isK = c => /[一-鿿々〆]/.test(c);
-  const stats = list => {
+  const TK = new Set(), TR = new Set(); let TN = 0;   // totals over the sources that are on
+  const stats = (list, on) => {
     const kanji = new Set(), reads = new Set();
     for (const s of list) for (const w of s.w) for (const u of w.u) {
       reads.add(u[0] + '|' + u[1]);
       for (const c of u[0]) if (isK(c)) kanji.add(c);
     }
-    return { n: list.length, k: kanji.size, r: reads.size };
+    if (on) { TN += list.length; kanji.forEach(k => TK.add(k)); reads.forEach(r => TR.add(r)); }
+    return { n: list.length, k: kanji.size, r: reads.size, kanji, reads };
   };
   const desc = x => `${fmt(x.n)} sentences · ${fmt(x.k)} kanji · ${fmt(x.r)} readings`;
   const line = (id, all, read) => ro(id) ? `Read so far: ${desc(read)}\nWhole thing: ${desc(all)}` : desc(all);
-  if (!countSources.tat) countSources.tat = stats(SENT.map(([t, ws]) => ({ w: ws.map(w => ({ u: w[3] })) })));
-  put('tatoeba', desc(countSources.tat));
+  if (!countSources.tat) countSources.tat = stats(SENT.map(([t, ws]) => ({ w: ws.map(w => ({ u: w[3] })) })), false);
+  const tat = countSources.tat;
+  if (srcOn('tatoeba')) { TN += tat.n; tat.kanji.forEach(k => TK.add(k)); tat.reads.forEach(r => TR.add(r)); }
+  put('tatoeba', desc(tat));
+  $('srcTotal').textContent = 'Counting…';
   for (const t of U.texts) {
-    put('text:' + t.id, line('text:' + t.id, stats(textSentences(t.tokens, '', '', Infinity)), stats(t.done ? textSentences(t.tokens, '', '', t.done) : [])));
+    const id = 'text:' + t.id, on = srcOn(id), r = ro(id);
+    put(id, line(id, stats(textSentences(t.tokens, '', '', Infinity), on && !r), stats(t.done ? textSentences(t.tokens, '', '', t.done) : [], on && r)));
   }
   for (const meta of U.books) {
     let b = null; try { b = await getBook(meta.id); } catch (e) {}
@@ -767,8 +775,10 @@ async function countSources(ro) {
       const d = (prog[ch.id] || {}).done || 0;
       if (d) read.push(...textSentences(ch.tokens, '', '', d));
     }
-    put('book:' + meta.id, line('book:' + meta.id, stats(all), stats(read)));
+    const id = 'book:' + meta.id, on = srcOn(id), r = ro(id);
+    put(id, line(id, stats(all, on && !r), stats(read, on && r)));
   }
+  $('srcTotal').textContent = `Total from the sources you have on (what Study uses):\n${fmt(TN)} sentences · ${fmt(TK.size)} kanji · ${fmt(TR.size)} readings`;
 }
 $('srcList').onchange = e => {
   const c = e.target.closest('[data-src]'), r = e.target.closest('[data-ro]');
