@@ -311,7 +311,7 @@ async function buildBookIndex() {
     for (const ch of b.chapters) {
       const limit = readOnly('book:' + meta.id) ? ((prog[ch.id] || {}).done || 0) : Infinity;
       if (!limit) continue;
-      textSentences(ch.tokens, 'B' + meta.id + '/' + ch.id + '#', 'book:' + meta.id, limit).forEach(add);
+      try { textSentences(ch.tokens, 'B' + meta.id + '/' + ch.id + '#', 'book:' + meta.id, limit).forEach(add); } catch (e) {}
     }
   }
   for (const t of U.texts) {
@@ -515,7 +515,13 @@ function idb() {
 async function getBook(id) {
   if (BOOKS[id]) return BOOKS[id];
   const db = await idb();
-  return BOOKS[id] = await new Promise((ok, no) => { const q = db.transaction('books').objectStore('books').get(id); q.onsuccess = () => ok(q.result || null); q.onerror = () => no(q.error); });
+  const b = await new Promise((ok, no) => {
+    const q = db.transaction('books').objectStore('books').get(id); q.onsuccess = () => ok(q.result || null); q.onerror = () => no(q.error);
+    setTimeout(() => no(new Error('timed out reading the book')), 15000);
+  });
+  // books saved before the compact format was understood are unpacked here
+  if (b) for (const c of b.chapters) c.tokens = c.tokens.map(expandTok);
+  return BOOKS[id] = b;
 }
 async function putBook(b) {
   const db = await idb(); BOOKS[b.id] = b;
@@ -738,7 +744,7 @@ function renderSrc() {
   const ro = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
   $('srcList').innerHTML = rows.map(([id, name, sub]) => `<label class="chk"><input type="checkbox" data-src="${esc(id)}"${srcOn(id) ? ' checked' : ''}><span>${esc(name)}<small>${esc(sub)}</small><small class="cnt" data-cnt="${esc(id)}">Counting sentences…</small></span></label>` +
     (id === 'tatoeba' ? '' : `<label class="chk sub"${srcOn(id) ? '' : ' hidden'}><input type="checkbox" data-ro="${esc(id)}"${ro(id) ? ' checked' : ''}><span>Only parts I've already read<small>Avoids spoilers. Turn off to use the whole thing.</small></span></label>`)).join('');
-  countSources(ro);
+  countSources(ro).catch(e => { $('srcTotal').textContent = 'Counting failed: ' + e.message; });
 }
 async function countSources(ro) {
   // what each source gives Study right now: sentences, different kanji, different kanji readings
@@ -763,17 +769,21 @@ async function countSources(ro) {
   put('tatoeba', desc(tat));
   $('srcTotal').textContent = 'Counting…';
   for (const t of U.texts) {
+    t.tokens = t.tokens.map(expandTok);
     const id = 'text:' + t.id, on = srcOn(id), r = ro(id);
     put(id, line(id, stats(textSentences(t.tokens, '', '', Infinity), on && !r), stats(t.done ? textSentences(t.tokens, '', '', t.done) : [], on && r)));
   }
   for (const meta of U.books) {
-    let b = null; try { b = await getBook(meta.id); } catch (e) {}
-    if (!b) { put('book:' + meta.id, 'Not stored in this browser yet'); continue; }
+    let b = null, err = '';
+    try { b = await getBook(meta.id); } catch (e) { err = e.message; }
+    if (!b) { put('book:' + meta.id, err ? 'Could not read this book: ' + err : 'Not stored in this browser yet. Load the book file here, or sync.'); continue; }
     const prog = U.bookProg[meta.id] || {}, all = [], read = [];
     for (const ch of b.chapters) {
-      all.push(...textSentences(ch.tokens, '', '', Infinity));
-      const d = (prog[ch.id] || {}).done || 0;
-      if (d) read.push(...textSentences(ch.tokens, '', '', d));
+      try {
+        all.push(...textSentences(ch.tokens, '', '', Infinity));
+        const d = (prog[ch.id] || {}).done || 0;
+        if (d) read.push(...textSentences(ch.tokens, '', '', d));
+      } catch (e) {}
     }
     const id = 'book:' + meta.id, on = srcOn(id), r = ro(id);
     put(id, line(id, stats(all, on && !r), stats(read, on && r)));
