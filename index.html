@@ -474,6 +474,7 @@ function finish() {
   S.recent = [...(S.recent || []), s.id].slice(-150);
   S.lastCards = [...(S.lastCards || []), keys].slice(-3);
   S.day.done++;
+  S.kearn = (S.kearn || 0) + s.w.filter((w, n) => w.u && w.u.length && !s.missed.has(n)).length; // kanji for the Game tab: 1 per kanji word read correctly
   S.log.push([Date.now(), s.id, s.missed.size]); if (S.log.length > 2000) S.log.splice(0, S.log.length - 2000);
   save(); saveU();
   show();

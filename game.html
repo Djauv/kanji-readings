@@ -951,9 +951,9 @@ const LOGIN=[{t:10},{xp:60},{t:15},{chest:1},{t:20},{xp:120},{t:50}];
 const lrText=r=>r.t?`${r.t} tokens`:r.xp?`${r.xp} hero XP`:'Study chest';
 const loginPending=()=>SV.login.last!==today();
 function claimLogin(){const r=LOGIN[SV.login.n%7];if(r.t)SV.tokens+=r.t;if(r.xp)giveXP(SV.squad.filter(id=>SV.own[id]),r.xp).forEach(u=>toast(u));if(r.chest)SV.chest.keys=Math.min(5,SV.chest.keys+1);SV.login.n++;SV.login.last=today();save();sfx('coin')}
-function studyGain(){
+function studyGain(base=100){
  const s=SV.streak;if(s.last!==today()){s.n=s.last===yesterday()?s.n+1:1;s.last=today();s.best=Math.max(s.best,s.n)}
- const mult=1+.1*Math.min(s.n-1,5),gain=Math.round(100*mult);
+ const mult=1+.1*Math.min(s.n-1,5),gain=Math.round(base*mult);
  SV.days=SV.days||[];if(!SV.days.includes(today()))SV.days.push(today());SV.days=SV.days.slice(-60);
  SV.kanji+=gain;track('study',gain);passPts(gain);SV.stats.kanji=(SV.stats.kanji||0)+gain;
  const wk=[0,6].includes(new Date().getDay());SV.chest.p+=gain*(wk?2:1);while(SV.chest.p>=60){SV.chest.p-=60;if(SV.chest.keys<5)SV.chest.keys++}
@@ -1066,7 +1066,7 @@ function vHome(){
  <div class="win"><div class="row" style="margin:0;justify-content:space-between;align-items:baseline"><h2>Study</h2><span class="${live&&s.n>1?'gold':'mut'}">${s.last===today()?`Streak: ${s.n} day${s.n>1?'s':''}`:live?`Streak: ${s.n} day${s.n>1?'s':''}, study today to keep it`:'No streak yet'}</span></div>
   ${(SV.stats.kanji||0)<400?`<p>Each kanji word you read correctly earns 1 kanji. Studying on consecutive days adds 10% more per day, up to +50%.${mult>1?` <span class="gold">Today: +${Math.round((mult-1)*100)}%</span>`:''}</p>`:`<p class="mut" style="font-size:14px;margin:4px 0">1 kanji per word read · streak bonus ${mult>1?`<span class="gold">+${Math.round((mult-1)*100)}% today</span>`:'+10% a day, up to +50%'}</p>`}
   ${daysHtml()}${goalHtml()}
-  <div class="row"><button class="b pri grow" id="st">Study (prototype: +${Math.round(100*mult)} kanji)</button></div>
+  <div class="row"><button class="b pri grow" id="st">${EMBED?'Go to Study':`Study (prototype: +${Math.round(100*mult)} kanji)`}</button></div>${EMBED?'<p class="mut" style="font-size:14px;margin:6px 0 0">Kanji you earn in the Study tab arrive here automatically.</p>':''}
   <div class="chestrow"><div style="width:56px">${'<img class="spr" src="'+chestCanvas(SV.chest.keys?'#ffd75e':'#6a6a7a')+'" alt="">'}</div><div style="flex:1"><div>Study chest${SV.chest.keys?` <span class="gold">×${SV.chest.keys} ready</span>`:''}</div><div class="bar" style="margin-top:4px"><i style="width:${SV.chest.p/60*100}%;background:var(--gold)"></i></div><div class="mut" style="font-size:13px">Every 60 kanji you earn fills a chest.${[0,6].includes(new Date().getDay())?' <span class="gold">Weekend bonus: chests fill twice as fast.</span>':''}</div></div><button class="b sm ${SV.chest.keys?'pri':''}" id="oc" ${SV.chest.keys?'':'disabled'}>Open</button></div></div>
  ${omiHtml()}
  <div class="win"><div class="row" style="margin:0 0 6px"><button class="b sm ${mtab?'':'pri'}" data-mt="0">Today</button><button class="b sm ${mtab?'pri':''}" data-mt="1">This week${WEEKLY.some(m=>(weekly().prog[m.id]||0)>=m.goal&&!weekly().claimed[m.id])?' •':''}</button></div>${mtab?weekHtml():''}<div ${mtab?'hidden':''}><h2>Daily missions</h2>${todaysMissions().map(m=>{const p=Math.min(m.goal,d.prog[m.id]||0),done=p>=m.goal,cl=d.claimed[m.id];
@@ -1081,7 +1081,7 @@ function vHome(){
   ${loginPending()?`<div class="row"><button class="b pri" id="lg">Claim day ${SV.login.n%7+1}: ${lrText(LOGIN[SV.login.n%7])}</button></div>`:'<p class="mut">Come back tomorrow for the next reward.</p>'}</div>`:''}
 `;
  drawHome($('#sc'));
- $('#st').onclick=()=>{const r=studyGain();sfx('coin');toast(`+${r.gain} kanji${r.mult>1?`<br><span class="gold">Streak bonus +${Math.round((r.mult-1)*100)}%</span>`:''}`);draw()};
+ $('#st').onclick=()=>{if(EMBED){try{parent.go('study')}catch(e){}return}const r=studyGain();sfx('coin');toast(`+${r.gain} kanji${r.mult>1?`<br><span class="gold">Streak bonus +${Math.round((r.mult-1)*100)}%</span>`:''}`);draw()};
  $('#oc').onclick=openChest;
  document.querySelectorAll('[data-ng]').forEach(b=>b.onclick=()=>{if(b.dataset.ng==='home')$('#st').scrollIntoView({block:'center'});else setTab(b.dataset.ng)});
  if($('#pcl'))$('#pcl').onclick=()=>{const g=claimPass();sfx('star4');toast(`Season pass<br><span class="mut">${g.join(', ')}</span>`,'big');draw()};
@@ -1114,6 +1114,15 @@ function loginPopup(){if(!loginPending())return;const cur=SV.login.n%7;
  <div class="row"><button class="b pri" id="lgc">Claim</button></div></div></div>`;
  $('#lgc').onclick=()=>{claimLogin();$('#layer').innerHTML='';toast(`Day ${cur+1} reward: ${lrText(LOGIN[cur])}`);draw()};
 }
+
+// ---------- link to the kanji app's Study tab (same site)
+const EMBED=(()=>{try{return window.parent!==window&&typeof window.parent.go==='function'}catch(e){return false}})();
+function syncStudy(){let st=null;try{st=JSON.parse(localStorage.getItem('kr_state_v1'))}catch(e){}if(!st)return;
+ const tot=st.kearn||0,d=tot-(typeof SV.kseen==='number'?SV.kseen:0);SV.kseen=tot;if(d<=0){save();return}
+ const r=studyGain(d);sfx('coin');toast(`+${r.gain} kanji from Study${r.mult>1?`<br><span class="gold">Streak bonus +${Math.round((r.mult-1)*100)}%</span>`:''}`);if(typeof draw==='function')draw()}
+window.syncStudy=syncStudy;
+addEventListener('storage',e=>{if(e.key==='kr_state_v1')syncStudy()});
+setTimeout(syncStudy,300);
 // ---------- gear ----------
 const RAR=[{n:'Common',c:'#c9d1e3',w:60,salv:1},{n:'Rare',c:'#5fb0ff',w:28,salv:3},{n:'Epic',c:'#c79cff',w:10,salv:8},{n:'Legendary',c:'#ffd75e',w:2,salv:20}];
 const GNAME={weapon:['Bronze blade','Steel blade','Mithril blade','Dragon fang'],armor:['Leather vest','Chain mail','Knight plate','Aegis'],
