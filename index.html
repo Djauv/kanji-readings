@@ -464,9 +464,14 @@ function toKana(x) {
 }
 function answer(giveUp) {
   const s = cur; if (!s || !s.ask || s.checked) return;
-  const n = s.ask[s.qi], w = s.w[n], want = toKana(w.key.split('|')[1] || '');
+  const n = s.ask[s.qi], w = s.w[n];
+  // accept the dictionary-form reading, the reading of the word as written, or just its kanji part
+  let surf = '', kan = '', rest = s.t.slice(w.o, w.o + w.l);
+  for (const [x, r] of w.segs) { surf += r || x; if (r) kan += r; rest = rest.slice(x.length); }
+  surf += rest;
+  const wants = new Set([w.key.split('|')[1] || '', surf, kan].filter(Boolean).map(toKana));
   const got = giveUp ? '' : toKana($('ans').value);
-  if (got && got === want) { s.ok.add(n); s.last = '<b style="color:var(--new)">✓</b>'; }
+  if (got && wants.has(got)) { s.ok.add(n); s.last = '<b style="color:var(--new)">✓</b>'; }
   else { s.missed.add(n); s.last = got ? `<em>✗ you typed ${esc(got)}</em>` : '<em>✗</em>'; }
   s.qi++;
   if (s.qi >= s.ask.length) {
