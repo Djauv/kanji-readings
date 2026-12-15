@@ -44,6 +44,7 @@ h2{font-size:20px;margin:22px 0 4px}
     <button type="button" data-v="study">Study</button>
     <button type="button" data-v="read">Read</button>
     <button type="button" data-v="progress">Progress</button>
+    <button type="button" data-v="game">Game</button>
     <button type="button" data-v="settings">Settings</button>
   </nav>
 </div>
@@ -187,6 +188,8 @@ h2{font-size:20px;margin:22px 0 4px}
 .credits{font-size:13px;color:var(--soft);margin-top:24px}
 .credits a{color:inherit}
 </style>
+<style>#v-game{position:fixed;inset:calc(64px + env(safe-area-inset-top)) 0 0 0;z-index:5;background:#141a2e}#v-game iframe{display:block;width:100%;height:100%;border:0}</style>
+<section id="v-game" hidden><iframe id="gameFrame" title="Kanji tactics game"></iframe></section>
 <section id="v-settings" hidden>
   <h2 style="margin-top:0">Settings</h2>
   <div class="set"><label for="oSkip">Skip the most common words</label><p class="note">If the first few hundred words are easy for you, start new words further down the frequency list.</p><div class="row"><input type="number" id="oSkip" min="0" max="2900" step="50" inputmode="numeric" style="width:110px"><span class="note" id="oSkipW"></span></div></div>
@@ -730,9 +733,10 @@ function readerApply() {
 function go(v) {
   $('menu').hidden = true;
   document.querySelectorAll('#menu nav [data-v]').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
-  for (const x of ['study', 'read', 'progress', 'settings']) $('v-' + x).hidden = x !== v;
+  for (const x of ['study', 'read', 'progress', 'game', 'settings']) $('v-' + x).hidden = x !== v;
   if (v === 'study') { cur = null; buildBookIndex().catch(() => {}).then(show); }
   if (v === 'progress') renderProgress();
+  if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
   if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
   if (v === 'settings') { $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
