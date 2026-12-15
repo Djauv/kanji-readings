@@ -58,6 +58,9 @@ h2{font-size:20px;margin:22px 0 4px}
 .sent .w.n{text-decoration:underline 3px var(--new);text-underline-offset:7px}
 .sent rt{font:500 0/1 "Zen Kaku Gothic New",sans-serif;visibility:hidden;color:var(--soft);ruby-align:center;letter-spacing:0}
 .sent .w.x{background:var(--miss)}
+.sent .w.q{background:var(--panel);box-shadow:0 0 0 2px var(--btn)}
+.sent .w.ok rt{font-size:.42em;visibility:visible;color:var(--new);font-weight:700}
+.ansrow{margin:18px 0 0}.ansrow input{width:100%;font:500 22px/1.3 var(--jp);text-align:center}.ansrow input::placeholder{font:400 17px/1.3 system-ui,sans-serif}
 .sent .w.x rt{font-size:.42em;visibility:visible;color:var(--red);font-weight:700}
 .sent.checked rt{font-size:.42em;visibility:visible}
 .hint{color:var(--soft);font-size:14px;margin:18px 0 0;min-height:44px}
@@ -74,6 +77,7 @@ h2{font-size:20px;margin:22px 0 4px}
 
 <section id="v-study" hidden>
   <div class="sent" id="sent"></div>
+  <div class="ansrow" id="ansRow" hidden><input type="text" id="ans" lang="ja" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type the reading" aria-label="Reading of the highlighted word"></div>
   <p class="hint" id="hint"></p>
   <div class="bar" id="bar">
     <button type="button" class="lite" id="bUndo" hidden>↶ Undo</button>
@@ -193,6 +197,7 @@ h2{font-size:20px;margin:22px 0 4px}
 <section id="v-settings" hidden>
   <h2 style="margin-top:0">Settings</h2>
   <div class="set"><label for="oSkip">Skip the most common words</label><p class="note">If the first few hundred words are easy for you, start new words further down the frequency list.</p><div class="row"><input type="number" id="oSkip" min="0" max="2900" step="50" inputmode="numeric" style="width:110px"><span class="note" id="oSkipW"></span></div></div>
+  <div class="set"><label class="chk"><input type="checkbox" id="oType"><span>Type readings<small>Type the reading of each kanji word instead of just tapping the ones you can't read. Only typed readings earn kanji for the Game.</small></span></label></div>
   <div class="set"><label>Sentence sources</label>
     <p class="note">Where Study takes its sentences from.</p>
     <div id="srcList"></div>
@@ -238,7 +243,7 @@ function saveU() {
   if (typeof RT !== 'undefined' && RT && RT.book) { const bp = U.bookProg[RT.book] = U.bookProg[RT.book] || {}; bp[RT.ch] = { done: RT.done || 0, bm: RT.bm, tapped: RT.tapped || [] }; }
   if (typeof syncSoon === 'function') syncSoon();
   try { localStorage.setItem(UKEY, JSON.stringify(U)); } catch (e) { const m = $('tMsg'); if (m) m.textContent = 'Could not save: browser storage is full or unavailable.'; } }
-function fresh() { return { v: 2, words: {}, units: {}, opt: { skip: 0 }, day: { d: '', n: 0, done: 0 }, recent: [], log: [] }; }
+function fresh() { return { v: 2, words: {}, units: {}, opt: { skip: 0, type: 1 }, day: { d: '', n: 0, done: 0 }, recent: [], log: [] }; }
 function dayNum(t = Date.now()) { const d = new Date(t - 4 * 3600e3); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); }
 const today = () => dayNum();
 function rollDay() { const t = today(); if (S.day.d !== t) S.day = { d: t, n: 0, done: 0 }; }
@@ -393,6 +398,7 @@ function show() {
     : 'You\'ve been through every word in the deck. Reviews come back as they fall due.';
   if (!cur) return;
   cur.missed = new Set(); cur.checked = false;
+  prepAsk(cur);
   renderSent();
 }
 function renderSent() {
@@ -404,7 +410,8 @@ function renderSent() {
     anyNew = anyNew || isNew;
     let rest = t.slice(w.o, w.o + w.l), ruby = '';
     for (const [x, r] of w.segs) { ruby += r ? `<ruby>${esc(x)}<rt>${esc(r)}</rt></ruby>` : esc(x); rest = rest.slice(x.length); }
-    html += `<span class="w${isNew ? ' n' : ''}${s.missed.has(n) ? ' x' : ''}" data-n="${n}">${ruby}${esc(rest)}</span>`;
+    const typing = s.ask && !s.checked, f = s.first ? s.first[n] : n;
+    html += `<span class="w${isNew ? ' n' : ''}${s.missed.has(n) ? ' x' : ''}${typing && s.ok.has(f) ? ' ok' : ''}${typing && s.ask[s.qi] === n ? ' q' : ''}" data-n="${n}">${ruby}${esc(rest)}</span>`;
     p = w.o + w.l;
   });
   html += esc(t.slice(p));
@@ -413,10 +420,60 @@ function renderSent() {
   $('bGo').textContent = s.checked ? 'Next' : 'Check';
   $('bSpeak').hidden = !s.checked || !('speechSynthesis' in window);
   $('bUndo').hidden = !prev;
+  const typing = s.ask && !s.checked;
+  $('ansRow').hidden = !typing;
+  if (typing) {
+    $('bGo').textContent = 'Check';
+    $('hint').innerHTML = (s.last ? s.last + ' ' : '') + 'Type the reading of the highlighted word. Leave it blank or tap the word if you don\'t know it.';
+    const a = $('ans'); a.value = ''; if (document.activeElement !== a && !$('v-study').hidden) setTimeout(() => a.focus({ preventScroll: true }), 0);
+    return;
+  }
   const nm = s.missed.size;
   $('hint').innerHTML = s.checked
     ? (nm ? `<em>${nm} missed.</em> Tap any other word you misread, then Next.` : 'All read. Tap any word you misread, then Next.')
     : 'Tap any word you can\'t read.' + (anyNew ? ' <b>Green</b> = a reading you haven\'t met yet.' : '');
+}
+// ---------- typing readings
+function prepAsk(s) {
+  s.ok = new Set(); s.qi = 0; s.last = ''; s.ask = null; s.first = null;
+  if (!S.opt.type) return;
+  const firstOf = new Map(); s.first = {}; s.ask = [];
+  s.w.forEach((w, n) => {
+    if (!w.u || !w.u.length || !/[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l))) return;
+    if (firstOf.has(w.key)) { s.first[n] = firstOf.get(w.key); return; }
+    firstOf.set(w.key, n); s.first[n] = n; s.ask.push(n);
+  });
+  if (!s.ask.length) s.ask = null;
+}
+const RK = {a:'あ',i:'い',u:'う',e:'え',o:'お',ka:'か',ki:'き',ku:'く',ke:'け',ko:'こ',sa:'さ',si:'し',shi:'し',su:'す',se:'せ',so:'そ',ta:'た',ti:'ち',chi:'ち',tu:'つ',tsu:'つ',te:'て',to:'と',na:'な',ni:'に',nu:'ぬ',ne:'ね',no:'の',ha:'は',hi:'ひ',hu:'ふ',fu:'ふ',he:'へ',ho:'ほ',ma:'ま',mi:'み',mu:'む',me:'め',mo:'も',ya:'や',yu:'ゆ',yo:'よ',ra:'ら',ri:'り',ru:'る',re:'れ',ro:'ろ',wa:'わ',wo:'を',ga:'が',gi:'ぎ',gu:'ぐ',ge:'げ',go:'ご',za:'ざ',zi:'じ',ji:'じ',zu:'ず',ze:'ぜ',zo:'ぞ',da:'だ',di:'ぢ',du:'づ',de:'で',do:'ど',ba:'ば',bi:'び',bu:'ぶ',be:'べ',bo:'ぼ',pa:'ぱ',pi:'ぴ',pu:'ぷ',pe:'ぺ',po:'ぽ',
+  kya:'きゃ',kyu:'きゅ',kyo:'きょ',sha:'しゃ',shu:'しゅ',sho:'しょ',sya:'しゃ',syu:'しゅ',syo:'しょ',cha:'ちゃ',chu:'ちゅ',cho:'ちょ',tya:'ちゃ',tyu:'ちゅ',tyo:'ちょ',nya:'にゃ',nyu:'にゅ',nyo:'にょ',hya:'ひゃ',hyu:'ひゅ',hyo:'ひょ',mya:'みゃ',myu:'みゅ',myo:'みょ',rya:'りゃ',ryu:'りゅ',ryo:'りょ',gya:'ぎゃ',gyu:'ぎゅ',gyo:'ぎょ',ja:'じゃ',ju:'じゅ',jo:'じょ',jya:'じゃ',jyu:'じゅ',jyo:'じょ',zya:'じゃ',zyu:'じゅ',zyo:'じょ',bya:'びゃ',byu:'びゅ',byo:'びょ',pya:'ぴゃ',pyu:'ぴゅ',pyo:'ぴょ',dya:'ぢゃ',dyu:'ぢゅ',dyo:'ぢょ',
+  fa:'ふぁ',fi:'ふぃ',fe:'ふぇ',fo:'ふぉ',je:'じぇ',she:'しぇ',che:'ちぇ',xtu:'っ',ltu:'っ',xya:'ゃ',xyu:'ゅ',xyo:'ょ','-':'ー'};
+function toKana(x) {
+  x = x.normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 96));
+  let out = '', i = 0;
+  while (i < x.length) {
+    const c = x[i];
+    if (!/[a-z\-]/.test(c)) { out += c; i++; continue; }
+    if (c === 'n' && (i + 1 === x.length || (!/[aiueoy]/.test(x[i + 1])))) { out += 'ん'; i += x[i + 1] === 'n' && !/[aiueoy]/.test(x[i + 2] || '') ? 2 : 1; continue; }
+    if (c !== 'n' && /[a-z]/.test(c) && x[i + 1] === c && !/[aiueo]/.test(c)) { out += 'っ'; i++; continue; }
+    let hit = false;
+    for (const L of [3, 2, 1]) { const k = RK[x.slice(i, i + L)]; if (k) { out += k; i += L; hit = true; break; } }
+    if (!hit) { out += c; i++; }
+  }
+  return out.replace(/'/g, '');
+}
+function answer(giveUp) {
+  const s = cur; if (!s || !s.ask || s.checked) return;
+  const n = s.ask[s.qi], w = s.w[n], want = toKana(w.key.split('|')[1] || '');
+  const got = giveUp ? '' : toKana($('ans').value);
+  if (got && got === want) { s.ok.add(n); s.last = '<b style="color:var(--new)">✓</b>'; }
+  else { s.missed.add(n); s.last = got ? `<em>✗ you typed ${esc(got)}</em>` : '<em>✗</em>'; }
+  s.qi++;
+  if (s.qi >= s.ask.length) {
+    s.w.forEach((_, m) => { const f = s.first[m]; if (f !== undefined && f !== m && s.missed.has(f)) s.missed.add(m); });
+    s.checked = true; $('ans').blur();
+  }
+  renderSent();
 }
 function credit(u, ok, seen) {
   const k = ukey(u); if (seen.has(k + ok)) return; seen.add(k + ok);
@@ -474,7 +531,7 @@ function finish() {
   S.recent = [...(S.recent || []), s.id].slice(-150);
   S.lastCards = [...(S.lastCards || []), keys].slice(-3);
   S.day.done++;
-  S.kearn = (S.kearn || 0) + s.w.filter((w, n) => w.u && w.u.length && !s.missed.has(n)).length; // kanji for the Game tab: 1 per kanji word read correctly
+  if (s.ask) S.kearn = (S.kearn || 0) + s.ask.filter(n => s.ok.has(n) && !s.missed.has(n)).length; // Game tab: 1 per distinct kanji word typed correctly
   S.log.push([Date.now(), s.id, s.missed.size]); if (S.log.length > 2000) S.log.splice(0, S.log.length - 2000);
   save(); saveU();
   show();
@@ -739,7 +796,7 @@ function go(v) {
   if (v === 'progress') renderProgress();
   if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
   if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
-  if (v === 'settings') { $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
+  if (v === 'settings') { $('oType').checked = !!S.opt.type; $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
 }
 function renderSrc() {
@@ -810,11 +867,14 @@ $('menu').onclick = e => { if (e.target.id === 'menu') $('menu').hidden = true; 
 $('sent').onclick = e => {
   const el = e.target.closest('.w'); if (!el || !cur) return;
   const n = +el.dataset.n;
+  if (cur.ask && !cur.checked) { if (cur.ask[cur.qi] === n) answer(true); return; }
   if (cur.missed.has(n)) cur.missed.delete(n); else cur.missed.add(n);
   renderSent();
 };
-$('bGo').onclick = () => { if (!cur) return; if (!cur.checked) { cur.checked = true; renderSent(); } else finish(); };
+$('bGo').onclick = () => { if (!cur) return; if (cur.ask && !cur.checked) { answer(false); return; } if (!cur.checked) { cur.checked = true; renderSent(); } else finish(); };
 $('bSpeak').onclick = speak;
+$('ans').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); answer(false); } });
+$('oType').onchange = e => { S.opt.type = e.target.checked ? 1 : 0; S.optT = Date.now(); save(); if (cur && !cur.checked) { cur.missed = new Set(); prepAsk(cur); renderSent(); } };
 $('bUndo').onclick = () => {
   if (!prev) return;
   S = JSON.parse(prev.S); U.cards = JSON.parse(prev.cards); U.sent = JSON.parse(prev.sent);
