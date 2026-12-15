@@ -2115,8 +2115,8 @@ const EVTS=[
   weeks:['A pirate captain wants a crew for one very legal job.','A bard knows every shanty on the seven seas and will sing all of them.','A druid on the jungle isle says the carnival is poisoning the reef.','The ringmaster is missing, and the jester is running the show.']},
 ];
 const EVHERO={};EVTS.forEach((E,i)=>E.heroes.forEach((id,w)=>EVHERO[id]={e:i,w}));
-function evIdx(d){d=d||new Date();return (d.getFullYear()-2026)*12+(d.getMonth()-11)-(d.getDate()<15?1:0)}
-function evStartDay(k){const dt=new Date(2026,11+k,15);return Math.floor(Date.UTC(dt.getFullYear(),dt.getMonth(),dt.getDate())/864e5)}
+function evIdx(d){d=d||new Date();return (d.getFullYear()-2026)*12+(d.getMonth()-11)}
+function evStartDay(k){const dt=new Date(2026,11+k,1);return Math.floor(Date.UTC(dt.getFullYear(),dt.getMonth(),dt.getDate())/864e5)}
 function evNow(){const k=evIdx();if(k<0)return null;const E=EVTS[k%EVTS.length],s=evStartDay(k),d=dayNum()-s;return {k,E,day:d,week:Math.min(4,Math.floor(d/7)),left:evStartDay(k+1)-dayNum(),rerun:k>=EVTS.length}}
 function released(id){const h=EVHERO[id];if(!h)return true;const n=evNow();if(!n)return false;if(n.k>h.e)return true;if(n.k<h.e)return false;return n.week>=h.w}
 const inStdPool=id=>!EVHERO[id]||(evNow()&&evNow().k>EVHERO[id].e);
@@ -2147,7 +2147,6 @@ function evEnd(win){const S=evState(),n=evNow();if(!S||!n){return}const ck=B.ctx
  if(win){track('win',1);passPts(10);SV.stats.wins++;addCXP(20);const amt=20+B.n*6;B.ups=giveXP(B.ids,amt);
   const first=!S.clr[ck];S.clr[ck]=1;const c=boss?(first?(B.ctx.hard?250:150):(B.ctx.hard?50:30)):(first?40:15);S.cur+=c;
   B.evMsg=`+${c} ${n.E.cur}${first?' for a first clear':''}. Each hero gets ${amt} XP.`;
-  if(first&&!boss&&B.ctx.s===0){const id=n.E.heroes[B.ctx.w];if(!S.free[id]){S.free[id]=1;B.evGift=id;B.evTag=addCopy(id)}}
   B.drop=rollGear(B.n+(boss?8:0),boss?1:0);addGear(B.drop)}
  save()}
 function evResultHtml(){const g=B.evGift;
@@ -2159,23 +2158,23 @@ const EVSHOP=[{id:'tok',n:'30 tokens',cost:40,max:10},{id:'xp',n:'300 XP for eac
 function evHeroCard(n,id,w){const own=SV.own[id],rel=released(id),d=w*7-n.day;
  return `<div class="evh ${rel?'':'locked'}" ${rel?`data-evhero="${id}"`:''}><div style="width:52px;margin:0 auto">${rel?img(id):'<div class="evq">?</div>'}</div><div style="font-size:13px">${rel?HEROES[id].n:'Week '+(w+1)}</div><div class="mut" style="font-size:12px">${rel?(own?'Owned ×'+own:stars(HEROES[id].r)):'in '+d+' day'+(d>1?'s':'')}</div></div>`}
 function vEvent(){const n=evNow();
- if(!n){$('#main').innerHTML=seg()+'<div class="win"><h2>Events</h2><p>The first event starts on December 15.</p></div>';segH();return}
+ if(!n){$('#main').innerHTML=seg()+'<div class="win"><h2>Events</h2><p>The first event starts on December 1.</p></div>';segH();return}
  const S=evState(),E=n.E,cur=S.cur;let h='';
  if(SV.evMsg){h+=`<div class="win" style="border-color:var(--gold)"><p class="gold" style="margin:0">${SV.evMsg}</p></div>`;setTimeout(()=>{delete SV.evMsg;save()},0)}
  h+=`<div class="win"><div class="row" style="margin:0;justify-content:space-between;align-items:baseline"><h2 style="margin:0">${E.n}${n.rerun?' <span class="mut" style="font-size:14px">(rerun)</span>':''}</h2><span class="mut">${n.left} day${n.left>1?'s':''} left</span></div>
  <p>${E.intro}</p><div class="evrow">${E.heroes.map((id,w)=>evHeroCard(n,id,w)).join('')}</div>
- <p class="mut" style="margin:8px 0 0">A new hero arrives each week. Clear each week's first stage to get a free copy of that hero.${n.week>=4?' All four heroes share the event banner until the event ends.':''}</p>
+ <p class="mut" style="margin:8px 0 0">A new hero arrives each week. Summon them on the event banner with kanji from Study.${n.week>=4?' All four heroes share the event banner until the event ends.':''}</p>
  <div class="row" style="margin:8px 0 0;justify-content:space-between;align-items:center"><span>${E.ck} <span class="gold">${cur}</span> ${E.cur}</span><button class="b sm" id="evban">Event banner</button></div></div>`;
  for(let w=Math.min(3,n.week);w>=0;w--){const id=E.heroes[w];
   h+=`<div class="win"><h2>Week ${w+1}: ${HEROES[id].n}</h2>`;
   for(let s=0;s<3;s++){const k=w+'-'+s,done=S.clr[k],lv=evLevel(w,s);
-   h+=`<div class="stg"><div style="flex:1">${E.places[w]} ${['I','II','III'][s]} <span class="mut">Lv ${lv}</span><br><span class="mut" style="font-size:13px">${s===0&&!S.free[id]?`First clear: free ${HEROES[id].n}`:done?`Cleared · repeat for 15 ${E.cur}`:`First clear: 40 ${E.cur}`}${s===2?` · ${MODS[(w+n.k)%MODS.length].n} enemies`:''}</span></div><span class="${done?'grn':'mut'}" style="margin-right:8px">${done?'✓':''}</span><button class="b sm ${done?'':'pri'}" data-evf="${k}">Fight</button></div>`}
+   h+=`<div class="stg"><div style="flex:1">${E.places[w]} ${['I','II','III'][s]} <span class="mut">Lv ${lv}</span><br><span class="mut" style="font-size:13px">${done?`Cleared · repeat for 15 ${E.cur}`:`First clear: 40 ${E.cur}`}${s===2?` · ${MODS[(w+n.k)%MODS.length].n} enemies`:''}</span></div><span class="${done?'grn':'mut'}" style="margin-right:8px">${done?'✓':''}</span><button class="b sm ${done?'':'pri'}" data-evf="${k}">Fight</button></div>`}
   h+='</div>'}
  if(n.week>=3){const bd=S.clr.b,bh=S.clr.bh;
   h+=`<div class="win" style="border-color:var(--red)"><h2>Boss: ${FOES[E.boss].n}</h2><div class="stg"><div style="width:48px">${img(E.boss)}</div><div style="flex:1">${FOES[E.boss].n} <span class="mut">Lv ${evLevel(3,2)+1}</span><br><span class="mut" style="font-size:13px">${bd?'Cleared · repeat for 30':'First clear: 150'} ${E.cur}</span></div><button class="b sm ${bd?'':'pri'}" data-evf="b">Fight</button></div>
   ${bd?`<div class="stg"><div style="flex:1">Hard mode<br><span class="mut" style="font-size:13px">${bh?'Cleared · repeat for 50':'First clear: 250'} ${E.cur}</span></div><button class="b sm ${bh?'':'pri'}" data-evf="b" data-hard="1">Fight</button></div>`:''}</div>`}
  else h+=`<div class="win"><h2>Boss</h2><p class="mut">Something waits at the end of the festival. The boss appears in week 4.</p></div>`;
- const shop=EVSHOP.concat(E.heroes.filter(released).map(id=>({id:'c:'+id,n:'Copy of '+HEROES[id].n,cost:200,max:5,hero:id})));
+ const shop=EVSHOP;
  h+=`<div class="win"><h2>Event shop</h2><p class="mut" style="margin:0 0 6px">Spend ${E.cur} here before the event ends. Anything left over becomes tokens at half value.</p>${shop.map(it=>{const b=S.shop[it.id]||0,left=it.max-b;return `<div class="stg">${it.hero?`<div style="width:40px">${img(it.hero)}</div>`:''}<div style="flex:1">${it.n}<br><span class="mut" style="font-size:13px">${left} left</span></div><button class="b sm" data-evb="${it.id}" ${left<=0||cur<it.cost?'disabled':''}>${it.cost} ${E.ck}</button></div>`}).join('')}</div>`;
  h+=`<div class="win"><h2>Weekly boss rush</h2><p class="mut" style="margin:0 0 6px">Fight the Warlord, the Witch queen and the Elder dragon back to back.</p><div class="row"><button class="b" id="evrush">Open boss rush</button></div></div>`;
  $('#main').innerHTML=seg()+h;segH();
