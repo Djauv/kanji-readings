@@ -427,10 +427,13 @@ function renderSent() {
     if (w.o > p) html += esc(t.slice(p, w.o));
     const isNew = w.u.some(u => !S.units[ukey(u)]);
     anyNew = anyNew || isNew;
-    let rest = t.slice(w.o, w.o + w.l), ruby = '';
-    for (const [x, r] of w.segs) { ruby += r ? `<ruby>${esc(x)}<rt>${esc(r)}</rt></ruby>` : esc(x); rest = rest.slice(x.length); }
+    let rest = t.slice(w.o, w.o + w.l), ruby = '', segs = w.segs, lead = '';
+    // set expressions like に関して: keep the leading particle outside the word box
+    const k0 = segs.findIndex(([, r]) => r);
+    if (k0 > 0) { const pre = segs.slice(0, k0).map(([x]) => x).join(''); if (/^[にをでとがはへのもや]+$/.test(pre)) { lead = pre; segs = segs.slice(k0); rest = rest.slice(pre.length); } }
+    for (const [x, r] of segs) { ruby += r ? `<ruby>${esc(x)}<rt>${esc(r)}</rt></ruby>` : esc(x); rest = rest.slice(x.length); }
     const typing = s.ask && !s.checked, f = s.first ? s.first[n] : n;
-    html += `<span class="w${isNew ? ' n' : ''}${s.missed.has(n) ? ' x' : ''}${typing && s.ok.has(f) ? ' ok' : ''}${typing && s.ask[s.qi] === n ? ' q' : ''}" data-n="${n}">${ruby}${esc(rest)}</span>`;
+    html += esc(lead) + `<span class="w${isNew ? ' n' : ''}${s.missed.has(n) ? ' x' : ''}${typing && s.ok.has(f) ? ' ok' : ''}${typing && s.ask[s.qi] === n ? ' q' : ''}" data-n="${n}">${ruby}${esc(rest)}</span>`;
     p = w.o + w.l;
   });
   html += esc(t.slice(p));
