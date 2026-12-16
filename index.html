@@ -465,8 +465,12 @@ function prepAsk(s) {
   const firstOf = new Map(); s.first = {}; s.ask = [];
   s.w.forEach((w, n) => {
     if (!w.u || !w.u.length || !/[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l))) return;
-    if (firstOf.has(w.key)) { s.first[n] = firstOf.get(w.key); return; }
-    firstOf.set(w.key, n); s.first[n] = n; s.ask.push(n);
+    // a word whose kanji readings were all asked earlier in this sentence isn't asked again;
+    // it shows the earlier answer (行い then 行って: おこな is asked once)
+    const us = w.u.map(ukey);
+    if (us.every(k => firstOf.has(k))) { s.first[n] = firstOf.get(us[0]); return; }
+    for (const k of us) if (!firstOf.has(k)) firstOf.set(k, n);
+    s.first[n] = n; s.ask.push(n);
   });
   if (!s.ask.length) s.ask = null;
 }
@@ -497,7 +501,7 @@ function answer(giveUp) {
   const wants = new Set([want]);
   const got = giveUp ? '' : toKana($('ans').value);
   if (got && wants.has(got)) { s.ok.add(n); s.last = '<b style="color:var(--new)">✓</b>'; }
-  else { s.missed.add(n); s.last = got ? `<em>✗ you typed ${esc(got)}</em>` : '<em>✗</em>'; }
+  else { s.missed.add(n); for (const m in s.first) if (s.first[m] === n) s.missed.add(+m); s.last = got ? `<em>✗ you typed ${esc(got)}</em>` : '<em>✗</em>'; }
   s.qi++;
   if (s.qi >= s.ask.length) {
     s.w.forEach((_, m) => { const f = s.first[m]; if (f !== undefined && f !== m && s.missed.has(f)) s.missed.add(m); });
