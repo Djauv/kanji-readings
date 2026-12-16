@@ -366,6 +366,13 @@ function getSent(id) {
 
 // ---------- choosing the next sentence
 function nextNew() { for (let i = S.opt.skip; i < W.length; i++) if (!S.words[W[i].k] && !W[i].mine && sentencesFor(i).length) return i; return -1; }
+// how hard reviews are going right now: recent miss rate and words still being relearned
+function strain() {
+  const L = (S.log || []).slice(-15), miss = L.length >= 5 ? L.filter(e => e[2] > 0).length / L.length : 0;
+  const learning = Object.values(S.words).filter(w => w.ivl === 0).length;
+  const cap = miss > .5 ? 0 : miss > .3 ? 3 : 12;
+  return { miss, learning, newOk: learning < cap, hard: miss > .3 || learning >= cap };
+}
 function pick() {
   rollDay();
   const t = today(), recentCards = new Set((S.lastCards || []).flat());
@@ -373,7 +380,9 @@ function pick() {
   for (const [k, st] of Object.entries(S.words)) if (st.due <= t && KI.has(k) && sentencesFor(KI.get(k)).length) due.push(KI.get(k));
   due.sort((a, b) => S.words[W[a].k].due - S.words[W[b].k].due || a - b);
   let target = due.find(i => !recentCards.has(W[i].k));
-  if (target === undefined) { const n = nextNew(); target = n >= 0 ? n : due[0]; }
+  const st0 = strain();
+  // only bring in a new word when reviews are going well; otherwise go back to a due word, even a recent one
+  if (target === undefined) { const n = st0.newOk || !due.length ? nextNew() : -1; target = n >= 0 ? n : due[0]; }
   if (target === undefined || target < 0) return null;
   const nn = nextNew(), recent = new Set(S.recent || []);
   const reviewing = !!S.words[W[target].k];
@@ -387,7 +396,8 @@ function pick() {
       if (w.key === W[target].k) continue;
       const st = S.words[w.key];
       if (st) score += st.due <= t ? 2 : 0;
-      else { const d = KI.get(w.key); score -= d !== undefined && d < nn + 300 ? .7 : 2.5; }
+      else { const d = KI.get(w.key); score -= (d !== undefined && d < nn + 300 ? .7 : 2.5) * (st0.hard ? 4 : 1); }
+      if (w.u) score -= w.u.filter(u => !S.units[ukey(u)]).length * (st0.hard ? 6 : .4);   // readings you haven't met yet
     }
     score -= s.t.length * .03;
     if (score > bestScore) { bestScore = score; best = s; }
