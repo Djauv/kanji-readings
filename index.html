@@ -60,7 +60,15 @@ h2{font-size:20px;margin:22px 0 4px}
 .sent .w.x{background:var(--miss)}
 .sent .w.q{background:var(--panel);box-shadow:0 0 0 2px var(--btn)}
 .sent .w.ok rt{font-size:.42em;visibility:visible;color:var(--new);font-weight:700}
-.ansrow{margin:18px 0 0}.ansrow input{width:100%;font:500 22px/1.3 var(--jp);text-align:center}.ansrow input::placeholder{font:400 17px/1.3 system-ui,sans-serif}
+.ansrow{margin:18px 0 0}
+#v-study.typing .sent{font-size:clamp(20px,5.9vw,27px);line-height:1.85;margin-top:0}
+main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-inset-bottom))}
+#v-study.typing .ansrow{margin-top:6px}#v-study.typing .hint{margin:8px 0 0;min-height:0;font-size:13px}
+.kpad{margin-top:auto;padding:6px 0 2px;display:grid;grid-template-columns:repeat(11,1fr);gap:3px;position:sticky;bottom:0;background:var(--bg)}
+.kpad button{min-height:clamp(34px,5.6vh,42px);padding:0;border-radius:8px;font:500 19px/1 var(--jp);background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+.kpad button.m{font-size:22px;color:var(--soft)}.kpad button[data-k="小"]{font-size:15px}.kpad i{display:block}
+.kpad .wide{grid-column:span 3;font:600 15px/1 "Zen Kaku Gothic New",system-ui,sans-serif}.kpad .ok{grid-column:span 5;background:var(--btn);color:#fff;border:0;font-size:17px}
+.kpad button:active{filter:brightness(.85)}.ansrow input{width:100%;font:500 22px/1.3 var(--jp);text-align:center}.ansrow input::placeholder{font:400 17px/1.3 system-ui,sans-serif}
 .sent .w.x rt{font-size:.42em;visibility:visible;color:var(--red);font-weight:700}
 .sent.checked rt{font-size:.42em;visibility:visible}
 .hint{color:var(--soft);font-size:14px;margin:18px 0 0;min-height:44px}
@@ -79,6 +87,7 @@ h2{font-size:20px;margin:22px 0 4px}
   <div class="sent" id="sent"></div>
   <div class="ansrow" id="ansRow" hidden><input type="text" id="ans" lang="ja" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type the reading" aria-label="Reading of the highlighted word"></div>
   <p class="hint" id="hint"></p>
+  <div class="kpad" id="kpad" hidden></div>
   <div class="bar" id="bar">
     <button type="button" class="lite" id="bUndo" hidden>↶ Undo</button>
     <button type="button" class="go" id="bGo">Check</button>
@@ -422,10 +431,13 @@ function renderSent() {
   $('bUndo').hidden = !prev;
   const typing = s.ask && !s.checked;
   $('ansRow').hidden = !typing;
+  const pad = typing && TOUCH;
+  $('kpad').hidden = !pad; $('bar').hidden = pad; $('v-study').classList.toggle('typing', !!typing);
   if (typing) {
     $('bGo').textContent = 'Check';
-    $('hint').innerHTML = (s.last ? s.last + ' ' : '') + 'Type the reading of the highlighted word\'s kanji, without the kana after them. Leave it blank or tap the word if you don\'t know it.';
-    const a = $('ans'); a.value = ''; if (document.activeElement !== a && !$('v-study').hidden) setTimeout(() => a.focus({ preventScroll: true }), 0);
+    $('hint').innerHTML = (s.last ? s.last + ' ' : '') + (TOUCH ? 'Type the kanji reading of the highlighted word, without the kana after it.' : 'Type the reading of the highlighted word\'s kanji, without the kana after them. Leave it blank or tap the word if you don\'t know it.');
+    const a = $('ans'); a.value = '';
+    if (!TOUCH && document.activeElement !== a && !$('v-study').hidden) setTimeout(() => a.focus({ preventScroll: true }), 0);
     return;
   }
   const nm = s.missed.size;
@@ -878,6 +890,31 @@ $('sent').onclick = e => {
 };
 $('bGo').onclick = () => { if (!cur) return; if (cur.ask && !cur.checked) { answer(false); return; } if (!cur.checked) { cur.checked = true; renderSent(); } else finish(); };
 $('bSpeak').onclick = speak;
+// ---------- on-screen kana pad (touch screens), so the phone keyboard can't suggest answers
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+if (TOUCH) { const a = $('ans'); a.readOnly = true; a.setAttribute('inputmode', 'none'); a.placeholder = 'Tap the kana below'; }
+const KROWS = ['あかさたなはまやらわ゛', 'いきしちにひみゆりを゜', 'うくすつぬふむよるん小', 'えけせてねへめーれ  ', 'おこそとのほも ろ  '];
+const DAK = 'かがきぎくぐけげこごさざしじすずせぜそぞただちぢつづてでとどはばひびふぶへべほぼうゔ', HAN = 'はぱひぴふぷへぺほぽ', SML = 'あぁいぃうぅえぇおぉつっやゃゆゅよょわゎ';
+function swapPair(str, c) { const i = str.indexOf(c); if (i < 0) return null; return str[i % 2 ? i - 1 : i + 1]; }
+$('kpad').innerHTML = KROWS.map(r => [...r].map(c => c === ' ' ? '<i></i>' : `<button type="button" data-k="${c}"${'゛゜小'.includes(c) ? ' class="m"' : ''} aria-label="${c}">${c === '゛' ? '◌\u3099' : c === '゜' ? '◌\u309A' : c}</button>`).join('')).join('')
+  + '<button type="button" class="wide" data-k="del" aria-label="Delete">⌫</button><button type="button" class="wide" data-k="idk">Don\'t know</button><button type="button" class="wide ok" data-k="ok">Check</button>';
+$('kpad').onclick = e => {
+  const b = e.target.closest('button'); if (!b || !cur || !cur.ask || cur.checked) return;
+  const a = $('ans'), k = b.dataset.k, last = a.value.slice(-1), base = a.value.slice(0, -1);
+  if (k === 'ok') return answer(false);
+  if (k === 'idk') return answer(true);
+  if (k === 'del') { a.value = base; return; }
+  if (k === '゛' || k === '゜' || k === '小') {
+    if (!last) return;
+    let r = null;
+    if (k === '゛') r = DAK.includes(last) ? swapPair(DAK, last) : HAN.includes(last) && HAN.indexOf(last) % 2 ? swapPair(DAK, HAN[HAN.indexOf(last) - 1]) : null;
+    if (k === '゜') r = HAN.includes(last) ? swapPair(HAN, last) : DAK.includes(last) && 'ばびぶべぼ'.includes(last) ? HAN[HAN.indexOf(swapPair(DAK, last)) + 1] : null;
+    if (k === '小') r = swapPair(SML, last);
+    if (r) a.value = base + r;
+    return;
+  }
+  a.value += k;
+};
 $('ans').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); answer(false); } });
 $('oType').onchange = e => { S.opt.type = e.target.checked ? 1 : 0; S.optT = Date.now(); save(); if (cur && !cur.checked) { cur.missed = new Set(); prepAsk(cur); renderSent(); } };
 $('bUndo').onclick = () => {
