@@ -228,8 +228,8 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     </div>
     <div class="row" id="syBtns" hidden><button type="button" id="syNow">Sync now</button><button type="button" id="syOff" class="danger">Disconnect</button></div>
   </div>
-  <div class="set"><label>Learning data</label><p class="note">Every answer is recorded on this device: right or wrong, how long you took, and how long it had been since you last saw the word. It stays on this device unless you download it. Share the file with Claude to tune how often words come back.</p>
-    <p class="note" id="ldInfo"></p><div class="row"><button type="button" id="ldDl">Download learning data</button></div></div>
+  <div class="set"><label>Learning data</label><p class="note">Every answer is recorded: right or wrong, how long you took, and how long it had been since you last saw the word. With sync on, a copy goes to a private repo called <b>kanji-data</b> on your GitHub, one file per day, so Claude can read it and tune how often words come back.</p>
+    <p class="note" id="ldInfo"></p><div class="row"><button type="button" id="ldDl">Download learning data</button><button type="button" id="ldUp" hidden>Upload now</button></div></div>
   <div class="set"><label>Backup</label><p class="note">Your progress is saved in this browser. Copy a backup now and then; paste one here to restore it on another device.</p>
     <div class="row"><button type="button" id="bExport">Copy backup</button><button type="button" id="bDl">Download file</button></div>
     <textarea id="bkText" placeholder="Paste a backup here to restore"></textarea>
@@ -558,9 +558,43 @@ function logRows(s, t) {
   return rows;
 }
 const LCOLS = ['t', 'day', 'sess', 'pos', 'key', 'units', 'target', 'res', 'typed', 'fixed', 'rt', 'ans', 'want', 'isNew', 'ivl', 'ease', 'reps', 'lapses', 'overdue', 'elapsed', 'unseen', 'ustr', 'sid', 'len', 'nask', 'mode', 'dwell', 'recentMiss'];
+function logCSV(rows) {
+  const q = v => v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  return LCOLS.join(',') + '\n' + rows.map(r => LCOLS.map(c => q(r[c])).join(',')).join('\n') + '\n';
+}
+// a copy goes to a private repo called kanji-data on the sync account, one file per day, so Claude can read it
+async function logUpload(force) {
+  if (!SY || !SY.tok) return;
+  if (!force && Date.now() - (SY.logAt || 0) < 2 * 60e3) return;
+  SY.logAt = Date.now();
+  const ghr = (path, opt = {}) => fetch(API + path, { ...opt, headers: { Authorization: 'Bearer ' + SY.tok, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' } });
+  try {
+    if (!SY.login) { const r = await ghr('/user'); if (!r.ok) throw 0; SY.login = (await r.json()).login; }
+    const byDay = {}, pad = n => String(n).padStart(2, '0');
+    for (const r of await logAll()) { const d = new Date(r.t), k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; (byDay[k] = byDay[k] || []).push(r); }
+    SY.logUp = SY.logUp || {};
+    for (const [day, rs] of Object.entries(byDay)) {
+      if (SY.logUp[day] === rs.length) continue;
+      const path = `/repos/${SY.login}/kanji-data/contents/log/${day}.csv`, g = await ghr(path);
+      if (g.status !== 200 && g.status !== 404) throw 0;
+      const sha = g.status === 200 ? (await g.json()).sha : undefined;
+      const put = await ghr(path, { method: 'PUT', body: JSON.stringify({ message: 'Learning log ' + day, content: btoa(unescape(encodeURIComponent(logCSV(rs)))), sha }) });
+      if (!put.ok) throw 0;
+      SY.logUp[day] = rs.length;
+    }
+    SY.logErr = ''; SY.logLast = Date.now();
+  } catch (e) { SY.logErr = 'Couldn\'t copy it to the kanji-data repo on your GitHub. Check that the repo exists and that your sync token has Contents set to Read and write for it.'; }
+  persistSY(); ldUI();
+}
+function ldUI() {
+  logAll().then(r => {
+    $('ldInfo').textContent = (r.length ? `${r.length} answers recorded since ${new Date(r[0].t).toLocaleDateString()}.` : 'Nothing recorded yet.')
+      + (SY && SY.tok ? (SY.logErr ? ' ' + SY.logErr : SY.logLast ? ` Copied to your kanji-data repo ${new Date(SY.logLast).toLocaleString()}.` : '') : ' Turn on sync to also copy it to your GitHub.');
+  });
+  $('ldUp').hidden = !(SY && SY.tok);
+}
 async function logDownload() {
-  const rows = await logAll(), q = v => v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
-  const csv = LCOLS.join(',') + '\n' + rows.map(r => LCOLS.map(c => q(r[c])).join(',')).join('\n');
+  const csv = logCSV(await logAll());
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   a.download = 'kanji-learning-data-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
@@ -896,7 +930,7 @@ function go(v) {
   if (v === 'progress') { renderProgress(); renderLearn(); }
   if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
   if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
-  if (v === 'settings') { logAll().then(r => { $('ldInfo').textContent = r.length ? `${r.length} answers recorded since ${new Date(r[0].t).toLocaleDateString()}.` : 'Nothing recorded yet.'; }); $('oType').checked = !!S.opt.type; $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
+  if (v === 'settings') { ldUI(); $('oType').checked = !!S.opt.type; $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
 }
 function renderSrc() {
@@ -1073,6 +1107,7 @@ $('bExport').onclick = async () => {
   catch (e) { $('bkText').value = backup(); $('bkText').select(); $('bkMsg').textContent = 'Copy blocked here: the backup is in the box below, select and copy it.'; }
 };
 $('ldDl').onclick = logDownload;
+$('ldUp').onclick = () => { $('ldInfo').textContent = 'Uploading…'; logUpload(true); };
 $('bDl').onclick = () => {
   try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([backup()], { type: 'application/json' })); a.download = 'kanji-readings-backup.json'; a.click(); }
   catch (e) { $('bkMsg').textContent = 'Downloads are blocked here. Use Copy backup.'; }
@@ -1172,7 +1207,7 @@ async function syncNow(first) {
     save0(); saveU();
     await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { 'progress.json': { content: JSON.stringify({ app: 'kanji-readings', at: Date.now(), S, U }) } } }) });
     SY.last = Date.now(); persistSY();
-    syBusy = false; syUI();
+    syBusy = false; syUI(); logUpload(false);
     if (first && !$('v-study').hidden) show();
     if (!$('v-read').hidden && !RT) renderLib();
   } catch (e) { syBusy = false; syMsg('Sync failed: ' + e.message); }
