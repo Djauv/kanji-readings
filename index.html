@@ -462,9 +462,12 @@ function renderSent() {
 function prepAsk(s) {
   s.ok = new Set(); s.qi = 0; s.last = ''; s.ask = null; s.first = null;
   if (!S.opt.type) return;
-  const firstOf = new Map(); s.first = {}; s.ask = [];
+  const firstOf = new Map(), t = today(); s.first = {}; s.ask = [];
   s.w.forEach((w, n) => {
     if (!w.u || !w.u.length || !/[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l))) return;
+    // only the word this sentence was picked for, and words that are due for review
+    const st = S.words[w.key];
+    if (w.key !== s.target && !(st && st.due <= t)) return;
     // a word whose kanji readings were all asked earlier in this sentence isn't asked again;
     // it shows the earlier answer (行い then 行って: おこな is asked once)
     const us = w.u.map(ukey);
@@ -529,6 +532,7 @@ function finish() {
   const seen = new Set(), done = new Set(), keys = [];
   s.w.forEach((w, n) => {
     const miss = s.missed.has(n);
+    if (s.first && s.first[n] === undefined && !miss) return;   // typing mode: words you weren't asked are left alone
     for (const u of w.u) credit(u, !miss, seen);
     if (!miss && !KI.has(w.key)) return;          // an unknown word you could read: readings credited, no card
     if (done.has(w.key)) return; done.add(w.key); keys.push(w.key);
