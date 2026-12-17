@@ -120,6 +120,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     <div class="fig"><strong id="pKanji">0</strong><span>kanji met</span></div>
     <div class="fig"><strong id="pReads">0</strong><span>readings met</span></div>
   </div>
+  <div id="pLearn"></div>
   <h2>Kanji and the readings you've met</h2>
   <p class="note">Each chip is one reading. Tap a kanji to see the words you've practised it in.</p>
   <div class="legend"><span><i class="s0"></i>struggling</span><span><i class="s1"></i>shaky</span><span><i class="s2"></i>okay</span><span><i class="s3"></i>solid</span></div>
@@ -227,6 +228,8 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     </div>
     <div class="row" id="syBtns" hidden><button type="button" id="syNow">Sync now</button><button type="button" id="syOff" class="danger">Disconnect</button></div>
   </div>
+  <div class="set"><label>Learning data</label><p class="note">Every answer is recorded on this device: right or wrong, how long you took, and how long it had been since you last saw the word. It stays on this device unless you download it. Share the file with Claude to tune how often words come back.</p>
+    <p class="note" id="ldInfo"></p><div class="row"><button type="button" id="ldDl">Download learning data</button></div></div>
   <div class="set"><label>Backup</label><p class="note">Your progress is saved in this browser. Copy a backup now and then; paste one here to restore it on another device.</p>
     <div class="row"><button type="button" id="bExport">Copy backup</button><button type="button" id="bDl">Download file</button></div>
     <textarea id="bkText" placeholder="Paste a backup here to restore"></textarea>
@@ -461,6 +464,15 @@ function renderSent() {
 // ---------- typing readings
 function prepAsk(s) {
   s.ok = new Set(); s.qi = 0; s.last = ''; s.ask = null; s.first = null;
+  // learning log: what each word looked like before this sentence
+  const t0 = today(); s.shown = s.qStart = Date.now(); s.ans = {}; s.pre = {};
+  s.w.forEach((w, n) => {
+    if (!w.u || !w.u.length || !/[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l))) return;
+    const st = S.words[w.key]; if (w.key !== s.target && !(st && st.due <= t0)) return;
+    const us = w.u.map(ukey);
+    s.pre[n] = { st: st ? { ivl: st.ivl, ease: st.ease, reps: st.reps, lapses: st.lapses, due: st.due } : null, unseen: us.filter(k => !S.units[k]).length,
+      ustr: +(us.reduce((a, k) => a + ((S.units[k] || {}).s || 0), 0) / us.length).toFixed(3) };
+  });
   if (!S.opt.type) return;
   const firstOf = new Map(), t = today(); s.first = {}; s.ask = [];
   s.w.forEach((w, n) => {
@@ -503,6 +515,7 @@ function answer(giveUp) {
   const want = toKana(last >= 0 ? parts.slice(first, last + 1).map(p => p[0]).join('') : (w.key.split('|')[1] || ''));
   const wants = new Set([want]);
   const got = giveUp ? '' : toKana($('ans').value);
+  s.ans[n] = { r: got && wants.has(got) ? 1 : got ? 0 : -1, rt: Date.now() - s.qStart, typed: got, want }; s.qStart = Date.now();
   if (got && wants.has(got)) { s.ok.add(n); s.last = '<b style="color:var(--new)">✓</b>'; }
   else { s.missed.add(n); for (const m in s.first) if (s.first[m] === n) s.missed.add(+m); s.last = got ? `<em>✗ you typed ${esc(got)}</em>` : '<em>✗</em>'; }
   s.qi++;
@@ -511,6 +524,54 @@ function answer(giveUp) {
     s.checked = true; $('ans').blur();
   }
   renderSent();
+}
+// ---------- learning log: one row per word you were tested on, kept on this device (IndexedDB) for tuning the schedule
+let LDB = null, SESS = { id: 0, n: 0, last: 0 };
+function ldb() {
+  if (LDB) return LDB;
+  return LDB = new Promise((ok, no) => { try { const r = indexedDB.open('kanji-readings-log', 1); r.onupgradeneeded = () => r.result.createObjectStore('ev', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
+}
+async function logAdd(rows) {
+  if (!rows.length) return [];
+  try { const db = await ldb(), tx = db.transaction('ev', 'readwrite'), st = tx.objectStore('ev'), ids = [];
+    for (const r of rows) st.add(r).onsuccess = e => ids.push(e.target.result);
+    await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = no; }); return ids; } catch (e) { return []; }
+}
+async function logDel(ids) { try { if (!ids || !ids.length) return; const db = await ldb(), tx = db.transaction('ev', 'readwrite'); for (const id of ids) tx.objectStore('ev').delete(id); } catch (e) {} }
+async function logAll() { try { const db = await ldb(); return await new Promise((ok, no) => { const r = db.transaction('ev').objectStore('ev').getAll(); r.onsuccess = () => ok(r.result); r.onerror = no; }); } catch (e) { return []; } }
+function logRows(s, t) {
+  const now = Date.now(); if (now - SESS.last > 30 * 60e3) SESS = { id: now, n: 0, last: now }; SESS.last = now;
+  const rows = [], miss = strain().miss;
+  for (const k in (s.pre || {})) {
+    const n = +k, w = s.w[n], p = s.pre[k], a = (s.ans || {})[n], f = s.first ? s.first[n] : undefined;
+    if (s.ask && f !== undefined && f !== n) continue;                 // repeats copy the first answer
+    if (s.ask && f === undefined) continue;
+    const st = p.st, res = s.missed.has(n) ? 0 : 1;
+    rows.push({ t: now, day: t, sess: SESS.id, pos: SESS.n, key: w.key, units: w.u.map(ukey).join(' '), target: w.key === s.target ? 1 : 0,
+      res, typed: a ? a.r : null, fixed: a && (a.r === 1) !== !!res ? 1 : 0, rt: a ? a.rt : null, ans: a ? a.typed : '', want: a ? a.want : '',
+      isNew: st ? 0 : 1, ivl: st ? st.ivl : null, ease: st ? st.ease : null, reps: st ? st.reps : null, lapses: st ? st.lapses : null,
+      overdue: st ? t - st.due : null, elapsed: st ? t - st.due + st.ivl : null, unseen: p.unseen, ustr: p.ustr,
+      sid: s.sid === undefined ? null : s.sid, len: s.t.length, nask: s.ask ? s.ask.length : null, mode: s.ask ? (TOUCH ? 'pad' : 'kbd') : 'tap',
+      dwell: now - s.shown, recentMiss: +miss.toFixed(2) });
+  }
+  SESS.n++;
+  return rows;
+}
+const LCOLS = ['t', 'day', 'sess', 'pos', 'key', 'units', 'target', 'res', 'typed', 'fixed', 'rt', 'ans', 'want', 'isNew', 'ivl', 'ease', 'reps', 'lapses', 'overdue', 'elapsed', 'unseen', 'ustr', 'sid', 'len', 'nask', 'mode', 'dwell', 'recentMiss'];
+async function logDownload() {
+  const rows = await logAll(), q = v => v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  const csv = LCOLS.join(',') + '\n' + rows.map(r => LCOLS.map(c => q(r[c])).join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'kanji-learning-data-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+async function renderLearn() {
+  const rows = (await logAll()).filter(r => !r.isNew && r.day >= today() - 30);
+  if (rows.length < 10) { $('pLearn').innerHTML = rows.length ? `<p class="note">Recall stats appear after 10 reviews (${rows.length} so far).</p>` : ''; return; }
+  const pct = a => a.length ? Math.round(100 * a.filter(r => r.res).length / a.length) + '%' : '–';
+  const B = [['same day', 0, 0], ['1–2 days', 1, 2], ['3–7 days', 3, 7], ['8–30 days', 8, 30], ['31+ days', 31, 1e9]];
+  const rt = rows.filter(r => r.res && r.rt); const avg = rt.length ? (rt.reduce((a, r) => a + r.rt, 0) / rt.length / 1000).toFixed(1) + 's' : '–';
+  $('pLearn').innerHTML = `<h2>How well reviews stick</h2><p class="note">Last 30 days: ${rows.length} reviews, ${pct(rows)} remembered${rt.length ? `, ${avg} on average to answer correctly` : ''}. By time since you last saw the word:</p>
+    <div class="figs">${B.map(([l, a, b]) => { const r = rows.filter(x => x.elapsed >= a && x.elapsed <= b); return `<div class="fig"><strong>${pct(r)}</strong><span>${l} · ${r.length}</span></div>`; }).join('')}</div>`;
 }
 function credit(u, ok, seen) {
   const k = ukey(u); if (seen.has(k + ok)) return; seen.add(k + ok);
@@ -529,6 +590,7 @@ function ensureCustom(w, s) {
 function finish() {
   const s = cur, t = today();
   prev = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), wl: W.length, cur: s };
+  prev.logP = logAdd(logRows(s, t));
   const seen = new Set(), done = new Set(), keys = [];
   s.w.forEach((w, n) => {
     const miss = s.missed.has(n);
@@ -831,10 +893,10 @@ function go(v) {
   document.querySelectorAll('#menu nav [data-v]').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
   for (const x of ['study', 'read', 'progress', 'game', 'settings']) $('v-' + x).hidden = x !== v;
   if (v === 'study') { cur = null; buildBookIndex().catch(() => {}).then(show); }
-  if (v === 'progress') renderProgress();
+  if (v === 'progress') { renderProgress(); renderLearn(); }
   if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
   if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
-  if (v === 'settings') { $('oType').checked = !!S.opt.type; $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
+  if (v === 'settings') { logAll().then(r => { $('ldInfo').textContent = r.length ? `${r.length} answers recorded since ${new Date(r[0].t).toLocaleDateString()}.` : 'Nothing recorded yet.'; }); $('oType').checked = !!S.opt.type; $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
 }
 function renderSrc() {
@@ -942,6 +1004,7 @@ $('bUndo').onclick = () => {
   if (!prev) return;
   S = JSON.parse(prev.S); U.cards = JSON.parse(prev.cards); U.sent = JSON.parse(prev.sent);
   while (W.length > prev.wl) KI.delete(W.pop().k);
+  if (prev.logP) prev.logP.then(logDel);
   cur = prev.cur; cur.checked = true; prev = null; save(); saveU(); counts(); renderSent();
 };
 document.addEventListener('keydown', e => {
@@ -1009,6 +1072,7 @@ $('bExport').onclick = async () => {
   try { await navigator.clipboard.writeText(backup()); $('bkMsg').textContent = 'Backup copied. Paste it somewhere safe, like a note.'; }
   catch (e) { $('bkText').value = backup(); $('bkText').select(); $('bkMsg').textContent = 'Copy blocked here: the backup is in the box below, select and copy it.'; }
 };
+$('ldDl').onclick = logDownload;
 $('bDl').onclick = () => {
   try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([backup()], { type: 'application/json' })); a.download = 'kanji-readings-backup.json'; a.click(); }
   catch (e) { $('bkMsg').textContent = 'Downloads are blocked here. Use Copy backup.'; }
