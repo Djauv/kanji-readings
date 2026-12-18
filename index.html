@@ -395,6 +395,8 @@ function pick() {
   for (const id of pool) {
     const s = getSent(id); if (!s) continue;
     let score = Math.random() * 3 - (recent.has(id) ? 50 : 0);
+    // the target has to be written with kanji here, or there's nothing to read (有る written ある)
+    if (!s.w.some(w => w.key === W[target].k && /[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l)))) score -= 200;
     for (const w of s.w) {
       if (w.key === W[target].k) continue;
       const st = S.words[w.key];
@@ -421,6 +423,13 @@ function show() {
   if (!cur) return;
   cur.missed = new Set(); cur.checked = false;
   prepAsk(cur);
+  // typing mode with nothing to type (the word only turns up in kana): put it off a day and pick again
+  for (let i = 0; i < 5 && S.opt.type && !cur.ask; i++) {
+    const st = S.words[cur.target]; if (st && st.due <= today()) st.due = today() + 1;
+    S.recent = [...(S.recent || []), cur.id].slice(-150);
+    const nx = pick(); if (!nx) break;
+    cur = nx; cur.missed = new Set(); cur.checked = false; prepAsk(cur);
+  }
   renderSent();
 }
 function renderSent() {
