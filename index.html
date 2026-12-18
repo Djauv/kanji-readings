@@ -243,7 +243,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
   <div class="set" id="syncSet"><label for="syTok">Sync across devices</label>
     <p class="note" id="syState">Not connected. Your progress and books stay in this browser.</p>
     <div id="syForm">
-      <p class="note">Sync keeps your progress and your books in a secret gist on your GitHub account. Make a token once, then paste it here on each device:</p>
+      <p class="note">Sync keeps your progress in a secret gist on your GitHub account, and your books and manga in your private kanji-data repo if you have one. Make a token once, then paste it here on each device:</p>
       <ol class="note" style="padding-left:20px;margin:0 0 8px">
         <li>Open <a href="https://github.com/settings/personal-access-tokens/new">github.com/settings/personal-access-tokens/new</a> (shown as github.com › Settings › Developer settings › Fine-grained tokens).</li>
         <li>Name it something like <b>kanji sync</b> and pick an expiration.</li>
@@ -1038,8 +1038,10 @@ async function mPut(store, items) { const db = await mdb(), tx = db.transaction(
 const IMGURL = new Map();
 async function mImgURL(vid, img) {
   const k = vid + '/' + img; if (IMGURL.has(k)) return IMGURL.get(k);
-  const r = await mGet('imgs', k); if (!r) return null;
-  const u = URL.createObjectURL(r.blob); IMGURL.set(k, u); return u;
+  let r = await mGet('imgs', k).catch(() => null), blob = r && r.blob;
+  if (!blob && SY && SY.tok && await rsInit()) { blob = await rsGet(`manga/${vid}/${img}`, true).catch(() => null); if (blob) await mPut('imgs', [{ k, blob }]).catch(() => {}); }
+  if (!blob) return null;
+  const u = URL.createObjectURL(blob); IMGURL.set(k, u); return u;
 }
 function bubbleSent(tokens) {
   // one speech bubble = one study sentence
@@ -1069,7 +1071,7 @@ $('mFile').onchange = async e => {
   } catch (er) { msg.textContent = 'Couldn\'t store the manga on this device. It may be out of storage space.'; return; }
   U.manga = [{ id, title: d.title, pages: d.pages.length }, ...(U.manga || []).filter(m => m.id !== id)];
   U.mangaProg = U.mangaProg || {}; U.mangaProg[id] = U.mangaProg[id] || { done: 0, page: 0, tapped: {} };
-  saveU(); renderLib(); UIDX = null;
+  saveU(); renderLib(); UIDX = null; if (SY && SY.gist) syncSoon();
   const nb = d.pages.reduce((a, p) => a + p.blocks.length, 0);
   msg.textContent = `Added "${d.title}": ${d.pages.length} pages, ${nb} speech bubbles.` + (missing.length ? ` ${missing.length} page image${missing.length > 1 ? 's were' : ' was'} missing (${missing.slice(0, 3).join(', ')}${missing.length > 3 ? '…' : ''}); load them again with the .json to add them.` : '');
 };
@@ -1079,7 +1081,8 @@ async function removeManga(id) {
     tx.objectStore('imgs').delete(IDBKeyRange.bound(id + '/', id + '/\uffff')); } catch (e) {}
 }
 async function openManga(id) {
-  const v = await mGet('vols', id).catch(() => null);
+  let v = await mGet('vols', id).catch(() => null);
+  if (!v && SY && SY.tok && await rsInit()) { const txt = await rsGet(`manga/${id}/vol.json`).catch(() => null); if (txt) { v = JSON.parse(txt); await mPut('vols', [v]).catch(() => {}); } }
   if (!v) { $('mMsg').textContent = 'This manga isn\'t stored on this device. Load its file and images again.'; return; }
   const p = (U.mangaProg = U.mangaProg || {})[id] = U.mangaProg[id] || { done: 0, page: 0, tapped: {} };
   MV = { id, v, p, sel: -1 };
@@ -1112,7 +1115,8 @@ $('mText').onclick = e => {
   for (const u of t.u) { unitHit(u, false); schedUnit(ukey(u), false, day); }
   p.tapped[key] = 1; save(); saveU(); mRender();
 };
-const mGoPage = d => { if (!MV) return; const n = MV.p.page + d; if (n < 0 || n >= MV.v.pages.length) return; MV.p.page = n; MV.sel = -1; saveU(); mRender(); window.scrollTo(0, 0); };
+const mGoPage = d => { if (!MV) return; const n = MV.p.page + d; if (n < 0 || n >= MV.v.pages.length) return; MV.p.page = n; MV.p.t = Date.now(); MV.sel = -1; saveU(); mRender(); window.scrollTo(0, 0);
+  const nx = MV.v.pages[n + 1]; if (nx) mImgURL(MV.id, nx.img).catch(() => {}); };   // fetch the next page ahead of time
 $('mPrev').onclick = () => mGoPage(-1); $('mNext').onclick = () => mGoPage(1);
 // swipe right for the next page, like turning a manga page
 let mTouch = null;
@@ -1404,6 +1408,73 @@ async function gh(path, opt = {}) {
   if (!r.ok) throw new Error('GitHub answered ' + r.status + '.');
   return r.status === 204 ? null : r.json();
 }
+// ---------- big files (books, manga pages) live in the private kanji-data repo; the gist only holds progress
+const RS = { ok: null, at: 0 };
+const rs = (path, opt = {}, raw) => fetch(API + path, { ...opt, headers: { Authorization: 'Bearer ' + SY.tok, Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'Content-Type': 'application/json' } });
+async function rsInit() {
+  if (!SY || !SY.tok) return false;
+  if (RS.ok !== null && Date.now() - RS.at < 10 * 60e3) return RS.ok;
+  try {
+    if (!SY.login) { const r = await rs('/user'); if (!r.ok) throw 0; SY.login = (await r.json()).login; persistSY(); }
+    const r = await rs(`/repos/${SY.login}/kanji-data`); if (!r.ok) throw 0;
+    const j = await r.json(); RS.repo = j.full_name; RS.branch = j.default_branch || 'main'; RS.ok = true;
+  } catch (e) { RS.ok = false; }
+  RS.at = Date.now(); return RS.ok;
+}
+async function rsGet(path, blob) {
+  const r = await rs(`/repos/${RS.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${RS.branch}`, {}, true);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('GitHub answered ' + r.status + '.');
+  return blob ? r.blob() : r.text();
+}
+const b64 = d => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result.slice(fr.result.indexOf(',') + 1)); fr.onerror = () => no(fr.error); fr.readAsDataURL(typeof d === 'string' ? new Blob([d]) : d); });
+async function rsCommit(files, message) {
+  // one commit for several files, through the git data API (handles files of any size up to GitHub's 100 MB)
+  const j = async (path, opt) => { const r = await rs(`/repos/${RS.repo}/git/` + path, opt); if (!r.ok) throw new Error('GitHub answered ' + r.status + '.'); return r.json(); };
+  const tree = [];
+  for (const f of files) { const b = await j('blobs', { method: 'POST', body: JSON.stringify({ content: await b64(f.data), encoding: 'base64' }) }); tree.push({ path: f.path, mode: '100644', type: 'blob', sha: b.sha }); }
+  for (let tries = 0; tries < 3; tries++) {
+    const head = (await j('ref/heads/' + RS.branch)).object.sha, base = (await j('commits/' + head)).tree.sha;
+    const t = await j('trees', { method: 'POST', body: JSON.stringify({ base_tree: base, tree }) });
+    const c = await j('commits', { method: 'POST', body: JSON.stringify({ message, tree: t.sha, parents: [head] }) });
+    const r = await rs(`/repos/${RS.repo}/git/refs/heads/${RS.branch}`, { method: 'PATCH', body: JSON.stringify({ sha: c.sha }) });
+    if (r.ok) return;
+    if (r.status !== 422 && r.status !== 409) throw new Error('GitHub answered ' + r.status + '.');
+  }
+  throw new Error('GitHub kept changing underneath the upload.');
+}
+// uploads run in the background after a sync, one batch at a time, and pick up where they left off
+let rsBusy = false;
+function rsNote(t) { SY.rsMsg = t; const m = $('mMsg'); if (m && !$('v-read').hidden) m.textContent = t; }
+async function rsUpload() {
+  if (rsBusy || !(await rsInit())) return;
+  rsBusy = true; SY.rup = SY.rup || {};
+  try {
+    for (const b of U.books) {
+      let have = null; try { have = await getBook(b.id); } catch (e) {}
+      if (!have || SY.rup['b:' + b.id] === bookSig(have)) continue;
+      rsNote(`Saving "${have.title}" to your kanji-data repo…`);
+      await rsCommit([{ path: `books/${b.id}.json`, data: JSON.stringify({ format: 'kanji-reader-book', id: have.id, title: have.title, chapters: have.chapters.map(c => ({ ...c, tokens: c.tokens.map(compactTok) })) }) }], 'Book: ' + have.title);
+      SY.rup['b:' + b.id] = bookSig(have); persistSY();
+    }
+    for (const m of (U.manga || [])) {
+      if (SY.rup['m:' + m.id] === m.pages) continue;
+      const v = await mGet('vols', m.id).catch(() => null); if (!v) continue;
+      let n = SY.rup['mi:' + m.id] || 0;
+      if (!n) { await rsCommit([{ path: `manga/${m.id}/vol.json`, data: JSON.stringify(v) }], 'Manga: ' + v.title); }
+      while (n < v.pages.length) {
+        const batch = [];
+        for (const pg of v.pages.slice(n, n + 12)) { const r = await mGet('imgs', m.id + '/' + pg.img).catch(() => null); if (r) batch.push({ path: `manga/${m.id}/${pg.img}`, data: r.blob }); }
+        rsNote(`Saving "${v.title}" to your kanji-data repo: page ${Math.min(n + 12, v.pages.length)} of ${v.pages.length}…`);
+        if (batch.length) await rsCommit(batch, `Manga: ${v.title} pages ${n + 1}–${n + batch.length}`);
+        n += 12; SY.rup['mi:' + m.id] = n; persistSY();
+      }
+      SY.rup['m:' + m.id] = m.pages; persistSY();
+    }
+    rsNote('');
+  } catch (e) { rsNote('Couldn\'t save to your kanji-data repo (' + e.message + ') It will try again at the next sync.'); }
+  rsBusy = false;
+}
 async function fileText(f) { return f.truncated ? (await fetch(f.raw_url)).text() : f.content; }
 const newer = (a, b) => ((a && a.t) || 0) >= ((b && b.t) || 0) ? a : b;
 function mergeState(R) {
@@ -1430,6 +1501,13 @@ function mergeState(R) {
       mine[cid] = (p.done || 0) > (m.done || 0) ? { ...p, tapped } : { ...m, tapped };
     }
   }
+  U.manga = U.manga || []; U.mangaProg = U.mangaProg || {};
+  for (const m of (rU.manga || [])) if (!U.manga.some(x => x.id === m.id)) U.manga.push(m);
+  for (const [id, p] of Object.entries(rU.mangaProg || {})) {
+    const m = U.mangaProg[id]; if (!m) { U.mangaProg[id] = p; continue; }
+    m.done = Math.max(m.done || 0, p.done || 0); m.tapped = { ...(p.tapped || {}), ...(m.tapped || {}) };
+    if ((p.t || 0) > (m.t || 0)) { m.page = p.page; m.t = p.t; }
+  }
   for (const t of (rU.texts || [])) {
     const m = U.texts.find(x => x.id === t.id);
     if (!m) { U.texts.push(t); continue; }
@@ -1445,10 +1523,21 @@ async function syncNow(first) {
     const f = g.files['progress.json'];
     if (f) mergeState(JSON.parse(await fileText(f)));
     // books: download ones this browser lacks (or has fewer chapters of), upload ones the gist lacks
+    const repo = await rsInit(), drop = {};
     for (const b of U.books) {
       const bf = g.files['book-' + b.id + '.json'];
       let have = null; try { have = await getBook(b.id); } catch (e) {}
-      const haveN = have ? have.chapters.length : 0;
+      let haveN = have ? have.chapters.length : 0;
+      if (repo && haveN < b.chapters.length) {
+        const txt = await rsGet(`books/${b.id}.json`);
+        if (txt) { const book = JSON.parse(txt); for (const c of book.chapters) c.tokens = c.tokens.map(expandTok);
+          if (book.chapters.length > haveN) { await putBook(book); have = book; haveN = book.chapters.length; b.chapters = book.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })); }
+          (SY.rup = SY.rup || {})['b:' + b.id] = bookSig(book); }
+      }
+      if (repo && (haveN >= b.chapters.length || !bf)) {   // the repo has it (or will, after the upload): the gist copy only slows every sync down
+        if (have && (SY.rup || {})['b:' + b.id] === bookSig(have) && bf) { drop['book-' + b.id + '.json'] = null; for (const k of Object.keys(g.files)) if (k.startsWith('bookpart-' + b.id + '-')) drop[k] = null; }
+        continue;
+      }
       if (bf && haveN < b.chapters.length) {
         let book = JSON.parse(await fileText(bf));
         if (book.format === 'kanji-reader-book-index') {
@@ -1470,15 +1559,22 @@ async function syncNow(first) {
     }
     SY.pendingBooks = [];
     save0(); saveU();
-    await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { 'progress.json': { content: JSON.stringify({ app: 'kanji-readings', at: Date.now(), S, U }) } } }) });
+    // manga: fetch the bubble text of volumes this device hasn't got; pages come down when you look at them
+    if (repo) for (const m of (U.manga || [])) {
+      if (await mGet('vols', m.id).catch(() => null)) continue;
+      const txt = await rsGet(`manga/${m.id}/vol.json`).catch(() => null);
+      if (txt) { await mPut('vols', [JSON.parse(txt)]); (SY.rup = SY.rup || {})['m:' + m.id] = m.pages; SY.rup['mi:' + m.id] = m.pages; }
+    }
+    await gh('/gists/' + SY.gist, { method: 'PATCH', body: JSON.stringify({ files: { 'progress.json': { content: JSON.stringify({ app: 'kanji-readings', at: Date.now(), S, U }) }, ...drop } }) });
     SY.last = Date.now(); persistSY();
-    syBusy = false; syUI(); logUpload(false);
+    syBusy = false; syUI(); logUpload(false); rsUpload();
     if (first && !$('v-study').hidden) show();
     if (!$('v-read').hidden && !RT) renderLib();
   } catch (e) { syBusy = false; syMsg('Sync failed: ' + e.message); }
 }
 async function uploadBook(b, inSync) {
   if (!SY || !SY.gist) return;
+  if (await rsInit()) { rsUpload(); return; }
   if (!inSync && syBusy) { SY.pendingBooks = [...new Set([...(SY.pendingBooks || []), b.id])]; persistSY(); return; }
   // split into parts of about 4 MB, upload each, then the small index file that names them
   const parts = [[]]; let size = 0;
