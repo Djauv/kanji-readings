@@ -84,6 +84,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 <div id="loading">読み込み中… <span id="loadPct"></span></div>
 
 <section id="v-study" hidden>
+  <div class="panel" id="panel" hidden><canvas id="panelC"></canvas></div>
   <div class="sent" id="sent"></div>
   <div class="ansrow" id="ansRow" hidden><input type="text" id="ans" lang="ja" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type the reading" aria-label="Reading of the highlighted word"></div>
   <p class="hint" id="hint"></p>
@@ -139,6 +140,13 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 .srcs li span{margin-right:auto}
 .srcs small{color:var(--soft)}
 .msg{font-size:14px;color:var(--ok);margin-top:8px;min-height:20px}
+.panel{margin:0 0 6px;text-align:center}.panel canvas{max-width:100%;max-height:34vh;border-radius:8px;border:1px solid var(--line)}
+#v-study.typing .panel canvas{max-height:30vh}
+.mpage{position:relative;margin:8px auto 0;max-width:100%}.mpage img{display:block;width:100%;height:auto;border-radius:6px;background:#fff}
+#mBoxes .mb{position:absolute;border:2px solid rgba(80,110,200,.35);border-radius:6px;background:rgba(80,110,200,.06);cursor:pointer}
+#mBoxes .mb.sel{border-color:var(--btn);background:rgba(80,110,200,.16)}#mBoxes .mb.rd{border-color:rgba(60,150,90,.3)}
+.msheet{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 2px;z-index:3}
+.mtext{font:500 24px/2.1 var(--jp)}.mtext .w{cursor:pointer;border-bottom:2px dotted var(--line)}.mtext .w rt{visibility:hidden;font-size:.45em}.mtext .w.x{background:var(--miss)}.mtext .w.x rt{visibility:visible;color:var(--red)}
 .rbar{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 56px 8px 0;border-bottom:1px solid var(--line)}
 .rbar h3{flex:1 1 100%;margin:0;font:700 18px/1.3 var(--jp)}
 .rbar button{min-height:40px;padding:0 12px;font-size:14px}
@@ -169,6 +177,25 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     <div class="row"><button type="button" class="primary" id="bImport">Import</button></div>
     <div class="msg" id="tMsg"></div>
   </div>
+  <h2>Manga</h2>
+  <div class="box">
+    <p class="note">Pick the manga file Claude made for you (.json) together with all the page images from the same volume. They're stored on this device only.</p>
+    <input type="file" id="mFile" accept=".json,application/json,image/*" multiple hidden>
+    <div class="row"><button type="button" id="bManga">Load manga</button></div>
+    <div class="msg" id="mMsg"></div>
+  </div>
+ </div>
+ <div id="mView" hidden>
+  <div class="rbar">
+    <h3 id="mTitle"></h3>
+    <button type="button" id="mBack">← Library</button>
+    <button type="button" id="mPrev">Previous page</button>
+    <button type="button" id="mNext">Next page</button>
+    <button type="button" id="mRead">Mark read to here</button>
+  </div>
+  <p class="rhint" id="mHint"></p>
+  <div class="mpage" id="mPage"><img id="mImg" alt=""><div id="mBoxes"></div></div>
+  <div class="msheet" id="mSheet" hidden><div class="mtext" id="mText"></div></div>
  </div>
  <div id="rBook" hidden>
   <div class="rbar"><h3 id="bkTitle"></h3><button type="button" id="bkBack">← Library</button></div>
@@ -334,6 +361,13 @@ async function buildBookIndex() {
       try { textSentences(ch.tokens, 'B' + meta.id + '/' + ch.id + '#', 'book:' + meta.id, limit).forEach(add); } catch (e) {}
     }
   }
+  for (const m of (U.manga || [])) {
+    if (!srcOn('manga:' + m.id)) continue;
+    let v = null; try { v = await mGet('vols', m.id); } catch (e) {}
+    if (!v) continue;
+    const limit = readOnly('manga:' + m.id) ? (((U.mangaProg || {})[m.id] || {}).done || 0) : v.pages.length;
+    v.pages.slice(0, limit).forEach((pg, pi) => pg.blocks.forEach((b, bi) => { const st = bubbleSent(b.tokens); if (st.t.length >= 2 && st.w.length) add({ id: 'M' + m.id + '/' + pi + '#' + bi, ...st, src: 'manga:' + m.id, mg: { vid: m.id, pi, bi, img: pg.img, box: b.box, W: pg.w, H: pg.h } }); }));
+  }
   for (const t of U.texts) {
     if (!srcOn('text:' + t.id)) continue;
     const limit = readOnly('text:' + t.id) ? (t.done || 0) : Infinity;
@@ -361,7 +395,7 @@ function candidates(i) {
 }
 function getSent(id) {
   if (id[0] === 'T') return tSent(+id.slice(1));
-  if (id[0] === 'B' || id[0] === 'X') { const s = BIDX.sent.get(id); return s ? { ...s, w: s.w } : null; }
+  if (id[0] === 'B' || id[0] === 'X' || id[0] === 'M') { const s = BIDX.sent.get(id); return s ? { ...s, w: s.w } : null; }
   const bar = id.indexOf('|'), n = +id.slice(1, bar), k = id.slice(bar + 1);
   const s = (U.sent[k] || [])[n];
   return s && typeof s === 'object' ? { id, ...s } : null;
@@ -464,6 +498,7 @@ function show() {
   renderSent();
 }
 function renderSent() {
+  showPanel(cur);
   const s = cur, t = s.t;
   let html = '', p = 0, anyNew = false;
   s.w.forEach((w, n) => {
@@ -863,7 +898,8 @@ async function importAny(raw) {
 function renderLib() {
   const T = U.texts;
   const books = U.books.map(b => `<li><span>${esc(b.title)}<br><small>Book · ${b.chapters.length} chapter${b.chapters.length === 1 ? '' : 's'}</small></span><button type="button" data-book="${esc(b.id)}">Open</button><button type="button" data-rmbook="${esc(b.id)}">Remove</button></li>`).join('');
-  $('lib').innerHTML = (T.length || U.books.length) ? books + T.map(t => {
+  const mg = (U.manga || []).map(m => { const d = ((U.mangaProg || {})[m.id] || {}).done || 0; return `<li><span>${esc(m.title)}<br><small>Manga · page ${d} of ${m.pages} read</small></span><button type="button" data-manga="${esc(m.id)}">Open</button><button type="button" data-rmmanga="${esc(m.id)}">Remove</button></li>`; }).join('');
+  $('lib').innerHTML = (T.length || U.books.length || mg) ? mg + books + T.map(t => {
     const n = t.tokens.length, pct = n ? Math.round(100 * (t.done || 0) / n) : 0;
     return `<li><span>${esc(t.title)}<br><small>${pct}% read · ${(t.tapped || []).length} words looked up</small></span><button type="button" data-open="${esc(t.id)}">Open</button><button type="button" data-rm="${esc(t.id)}">Remove</button></li>`;
   }).join('') : '<li><span class="note">No texts yet.</span></li>';
@@ -942,7 +978,7 @@ function readerMiss(i) {
   const t = RT.tokens[i], tp = new Set(RT.tapped || []), day = today();
   if (tp.has(i)) return;
   rSnap = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), tapped: [...tp], wl: W.length };
-  for (const u of t.u) unitHit(u, false);
+  for (const u of t.u) { unitHit(u, false); schedUnit(ukey(u), false, day); }
   const key = t.k || (t.t + '|' + t.r);
   if (!KI.has(key)) {
     const [ww, r, segs, u] = t.b || [t.t, t.r, t.s, t.u];
@@ -968,7 +1004,7 @@ function readerApply() {
     const t = RT.tokens[i];
     if (typeof t === 'string' || tp.has(i)) continue;
     words++;
-    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); } }
+    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); readCredit(k, day); } }
     if (!t.k) t.k = t.t + '|' + t.r;
     if (t.k && KI.has(t.k) && !cards.has(t.k)) {
       cards.add(t.k);
@@ -982,6 +1018,170 @@ function readerApply() {
   $('rHint').textContent = `Counted ${words} words as read. The ones you tapped are waiting in Study.`;
 }
 
+// ---------- reading what you read counts for the reading schedules too
+function readCredit(k, day) {
+  const us = sched(k);
+  if (!us) Object.assign(S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: day }), { ivl: 3, ease: 2.5, reps: 1, lapses: 0, due: day + 3, t: Date.now() });
+  else if (us.due <= day) schedUnit(k, true, day);
+}
+
+// ---------- manga: speech bubbles from mokuro OCR, page images kept in IndexedDB
+let MDB = null, MV = null;
+function mdb() {
+  if (MDB) return MDB;
+  return MDB = new Promise((ok, no) => { try { const r = indexedDB.open('kanji-readings-manga', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('vols', { keyPath: 'id' }); r.result.createObjectStore('imgs', { keyPath: 'k' }); };
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
+}
+async function mGet(store, k) { const db = await mdb(); return new Promise((ok, no) => { const r = db.transaction(store).objectStore(store).get(k); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+async function mPut(store, items) { const db = await mdb(), tx = db.transaction(store, 'readwrite'); for (const it of items) tx.objectStore(store).put(it); await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); }); }
+const IMGURL = new Map();
+async function mImgURL(vid, img) {
+  const k = vid + '/' + img; if (IMGURL.has(k)) return IMGURL.get(k);
+  const r = await mGet('imgs', k); if (!r) return null;
+  const u = URL.createObjectURL(r.blob); IMGURL.set(k, u); return u;
+}
+function bubbleSent(tokens) {
+  // one speech bubble = one study sentence
+  let t = ''; const w = [];
+  for (const tk0 of tokens) {
+    const tk = expandTok(typeof tk0 === 'string' ? tk0 : { ...tk0 });
+    if (typeof tk === 'string') { t += tk; continue; }
+    w.push({ o: t.length, l: tk.t.length, segs: tk.s.map(([x, r]) => [x, r || null]), u: tk.u, key: tk.k || (tk.t + '|' + tk.r) }); t += tk.t;
+  }
+  const lead = t.length - t.trimStart().length;
+  return { t: t.trim(), w: w.map(x => ({ ...x, o: x.o - lead })) };
+}
+$('bManga').onclick = () => $('mFile').click();
+$('mFile').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  const jf = files.find(f => /\.json$/i.test(f.name)); const msg = $('mMsg');
+  if (!jf) { msg.textContent = 'Pick the .json manga file as well as the page images.'; return; }
+  let d; try { d = JSON.parse(await jf.text()); } catch (er) { d = null; }
+  if (!d || d.format !== 'kanji-manga') { msg.textContent = 'That .json isn\'t a manga file from Claude.'; return; }
+  const byName = new Map(files.filter(f => f !== jf).map(f => [f.name, f]));
+  const id = (d.title || 'manga').replace(/\s+/g, '-').toLowerCase().slice(0, 40) + '-' + d.pages.length;
+  const missing = d.pages.filter(p => !byName.has(p.img)).map(p => p.img);
+  msg.textContent = 'Saving…';
+  try {
+    await mPut('imgs', d.pages.filter(p => byName.has(p.img)).map(p => ({ k: id + '/' + p.img, blob: byName.get(p.img) })));
+    await mPut('vols', [{ id, title: d.title, pages: d.pages }]);
+  } catch (er) { msg.textContent = 'Couldn\'t store the manga on this device. It may be out of storage space.'; return; }
+  U.manga = [{ id, title: d.title, pages: d.pages.length }, ...(U.manga || []).filter(m => m.id !== id)];
+  U.mangaProg = U.mangaProg || {}; U.mangaProg[id] = U.mangaProg[id] || { done: 0, page: 0, tapped: {} };
+  saveU(); renderLib(); UIDX = null;
+  const nb = d.pages.reduce((a, p) => a + p.blocks.length, 0);
+  msg.textContent = `Added "${d.title}": ${d.pages.length} pages, ${nb} speech bubbles.` + (missing.length ? ` ${missing.length} page image${missing.length > 1 ? 's were' : ' was'} missing (${missing.slice(0, 3).join(', ')}${missing.length > 3 ? '…' : ''}); load them again with the .json to add them.` : '');
+};
+async function removeManga(id) {
+  U.manga = (U.manga || []).filter(m => m.id !== id); delete (U.mangaProg || {})[id]; saveU(); renderLib();
+  try { const db = await mdb(), tx = db.transaction(['vols', 'imgs'], 'readwrite'); tx.objectStore('vols').delete(id);
+    tx.objectStore('imgs').delete(IDBKeyRange.bound(id + '/', id + '/\uffff')); } catch (e) {}
+}
+async function openManga(id) {
+  const v = await mGet('vols', id).catch(() => null);
+  if (!v) { $('mMsg').textContent = 'This manga isn\'t stored on this device. Load its file and images again.'; return; }
+  const p = (U.mangaProg = U.mangaProg || {})[id] = U.mangaProg[id] || { done: 0, page: 0, tapped: {} };
+  MV = { id, v, p, sel: -1 };
+  $('rLib').hidden = true; $('rView').hidden = true; $('rBook').hidden = true; $('mView').hidden = false;
+  $('mTitle').textContent = v.title; mRender(); window.scrollTo(0, 0);
+}
+async function mRender() {
+  const { v, p } = MV, pg = v.pages[p.page];
+  $('mHint').textContent = `Page ${p.page + 1} of ${v.pages.length}${p.page < p.done ? ' · read' : ''}. Tap a speech bubble to read it. Tap a word you can't read to see its reading.`;
+  $('mPrev').disabled = p.page <= 0; $('mNext').disabled = p.page >= v.pages.length - 1;
+  const u = await mImgURL(MV.id, pg.img);
+  $('mImg').src = u || ''; $('mImg').alt = u ? 'Page ' + (p.page + 1) : 'This page image wasn\'t loaded';
+  $('mBoxes').innerHTML = pg.blocks.map((b, i) => `<div class="mb${i === MV.sel ? ' sel' : ''}${p.page < p.done ? ' rd' : ''}" data-b="${i}" style="left:${100 * b.box[0] / pg.w}%;top:${100 * b.box[1] / pg.h}%;width:${100 * (b.box[2] - b.box[0]) / pg.w}%;height:${100 * (b.box[3] - b.box[1]) / pg.h}%"></div>`).join('');
+  $('mSheet').hidden = MV.sel < 0;
+  if (MV.sel >= 0) {
+    const toks = pg.blocks[MV.sel].tokens, tp = p.tapped || {};
+    $('mText').innerHTML = toks.map((t0, i) => { if (typeof t0 === 'string') return esc(t0); const t = expandTok({ ...t0 });
+      const ruby = t.s.map(([x, rt]) => rt ? `<ruby>${esc(x)}<rt>${esc(rt)}</rt></ruby>` : esc(x)).join('');
+      return `<span class="w${tp[p.page + '/' + MV.sel + '/' + i] ? ' x' : ''}" data-i="${i}">${ruby}</span>`; }).join('');
+  }
+  $('mRead').textContent = p.page + 1 > p.done ? 'Mark read to here' : 'Read ✓';
+  $('mRead').disabled = p.page + 1 <= p.done;
+}
+$('mBoxes').onclick = e => { const b = e.target.closest('[data-b]'); if (!b) return; MV.sel = +b.dataset.b; mRender(); setTimeout(() => $('mSheet').scrollIntoView({ block: 'nearest' }), 30); };
+$('mText').onclick = e => {
+  const el = e.target.closest('.w'); if (!el || !MV) return;
+  const { p, v } = MV, key = p.page + '/' + MV.sel + '/' + el.dataset.i; p.tapped = p.tapped || {};
+  if (p.tapped[key]) return;
+  const t = expandTok({ ...v.pages[p.page].blocks[MV.sel].tokens[+el.dataset.i] }), day = today();
+  for (const u of t.u) { unitHit(u, false); schedUnit(ukey(u), false, day); }
+  p.tapped[key] = 1; save(); saveU(); mRender();
+};
+const mGoPage = d => { if (!MV) return; const n = MV.p.page + d; if (n < 0 || n >= MV.v.pages.length) return; MV.p.page = n; MV.sel = -1; saveU(); mRender(); window.scrollTo(0, 0); };
+$('mPrev').onclick = () => mGoPage(-1); $('mNext').onclick = () => mGoPage(1);
+// swipe right for the next page, like turning a manga page
+let mTouch = null;
+$('mPage').addEventListener('touchstart', e => { mTouch = [e.touches[0].clientX, e.touches[0].clientY]; }, { passive: true });
+$('mPage').addEventListener('touchend', e => { if (!mTouch) return; const dx = e.changedTouches[0].clientX - mTouch[0], dy = e.changedTouches[0].clientY - mTouch[1]; mTouch = null; if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) mGoPage(dx > 0 ? 1 : -1); });
+$('mRead').onclick = () => {
+  const { p, v } = MV, day = today(), tp = p.tapped || {}, credited = new Set(); let words = 0;
+  for (let pi = p.done; pi <= p.page; pi++) v.pages[pi].blocks.forEach((b, bi) => b.tokens.forEach((t0, i) => {
+    if (typeof t0 === 'string' || tp[pi + '/' + bi + '/' + i]) return;
+    const t = expandTok({ ...t0 }); words++;
+    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); readCredit(k, day); } }
+  }));
+  p.done = p.page + 1; save(); saveU(); mRender(); BIDX.sent.size && buildBookIndex().catch(() => {});
+  $('mHint').textContent = `Counted ${words} words as read. These pages' speech bubbles can now come up in Study.`;
+};
+$('mBack').onclick = () => { MV = null; saveU(); $('mView').hidden = true; $('rLib').hidden = false; renderLib(); };
+
+// study: show the panel the bubble sits in, with the bubble covered until you've answered
+const PANELS = new Map();
+function findPanel(img, box) {
+  // grow from the bubble until a panel border (dark line) or a gutter (a few bright lines) on each side
+  const sc = Math.min(1, 500 / img.naturalWidth), w = Math.round(img.naturalWidth * sc), h = Math.round(img.naturalHeight * sc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, w, h); const px = g.getImageData(0, 0, w, h).data;
+  const L = (x, y) => { const i = 4 * (y * w + x); return (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10; };
+  let [x1, y1, x2, y2] = box.map(v => Math.round(v * sc));
+  const mx = 3, my = 3;
+  x1 = Math.max(0, x1 - mx); y1 = Math.max(0, y1 - my); x2 = Math.min(w - 1, x2 + mx); y2 = Math.min(h - 1, y2 + my);
+  const lineStat = (hor, at, a, b) => { let dark = 0, bright = 0, n = 0; for (let k = a; k <= b; k++) { const l = hor ? L(k, at) : L(at, k); if (l < 70) dark++; else if (l > 228) bright++; n++; } return [dark / n, bright / n]; };
+  // a panel border is a line that's dark nearly all the way along; white areas inside a panel don't count as edges
+  const edge = (hor, at, a, b) => lineStat(hor, at, a, b)[0] > .85;
+  const stop = [0, 0, 0, 0], cx1 = x1, cx2 = x2, cy1 = y1, cy2 = y2;   // borders are checked along the bubble's own span
+  for (let it = 0; it < 2000 && stop.some(s => !s); it++) {
+    if (!stop[0]) { if (y1 <= 0 || edge(true, y1 - 1, cx1, cx2)) stop[0] = 1; else y1--; }
+    if (!stop[1]) { if (y2 >= h - 1 || edge(true, y2 + 1, cx1, cx2)) stop[1] = 1; else y2++; }
+    if (!stop[2]) { if (x1 <= 0 || edge(false, x1 - 1, cy1, cy2)) stop[2] = 1; else x1--; }
+    if (!stop[3]) { if (x2 >= w - 1 || edge(false, x2 + 1, cy1, cy2)) stop[3] = 1; else x2++; }
+  }
+  let r = [x1 / sc, y1 / sc, x2 / sc, y2 / sc];
+  const bw = box[2] - box[0], bh = box[3] - box[1];
+  // a whole page or barely more than the bubble means the borders weren't found: take a generous area around the bubble
+  if ((r[2] - r[0]) * (r[3] - r[1]) > .8 * img.naturalWidth * img.naturalHeight || (r[2] - r[0]) < bw * 1.2)
+    r = [Math.max(0, box[0] - bw * 1.5), Math.max(0, box[1] - bh * .4), Math.min(img.naturalWidth, box[2] + bw * 1.5), Math.min(img.naturalHeight, box[3] + bh * .6)];
+  return r;
+}
+let panelFor = null;
+async function showPanel(s) {
+  const el = $('panel');
+  if (!s || !s.mg) { el.hidden = true; panelFor = null; return; }
+  const m = s.mg, url = await mImgURL(m.vid, m.img);
+  if (cur !== s) return;
+  if (!url) { el.hidden = true; return; }
+  const img = new Image(); img.src = url; await img.decode().catch(() => {});
+  if (cur !== s) return;
+  const pk = m.vid + '/' + m.pi + '/' + m.bi; let r = PANELS.get(pk); if (!r) { r = findPanel(img, m.box); PANELS.set(pk, r); }
+  const c = $('panelC'), sc = Math.min(1, 900 / (r[2] - r[0])), cw = Math.round((r[2] - r[0]) * sc), ch = Math.round((r[3] - r[1]) * sc);
+  c.width = cw; c.height = ch; const g = c.getContext('2d');
+  g.drawImage(img, r[0], r[1], r[2] - r[0], r[3] - r[1], 0, 0, cw, ch);
+  if (!s.checked) {
+    // cover the bubble (and any furigana in it) until the reading has been answered
+    const b = m.box, pad = .14 * Math.min(b[2] - b[0], b[3] - b[1]) + 6;
+    const bx = (b[0] - pad - r[0]) * sc, by = (b[1] - pad - r[1]) * sc, bw = (b[2] - b[0] + 2 * pad) * sc, bh = (b[3] - b[1] + 2 * pad) * sc;
+    g.fillStyle = '#fff'; g.strokeStyle = '#1e2448'; g.lineWidth = 3;
+    g.beginPath(); g.roundRect ? g.roundRect(bx, by, bw, bh, 14) : g.rect(bx, by, bw, bh); g.fill(); g.stroke();
+    g.fillStyle = '#1e2448'; g.font = `600 ${Math.max(16, Math.min(bw, bh) * .22)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('?', bx + bw / 2, by + bh / 2);
+  }
+  el.hidden = false; panelFor = s;
+}
+
 // ---------- navigation
 function go(v) {
   $('menu').hidden = true;
@@ -990,14 +1190,15 @@ function go(v) {
   if (v === 'study') { cur = null; buildBookIndex().catch(() => {}).then(show); }
   if (v === 'progress') { renderProgress(); renderLearn(); }
   if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
-  if (v === 'read') { if (RT) saveU(); RT = null; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
+  if (v === 'read') { if (RT) saveU(); RT = null; MV = null; $('mView').hidden = true; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
   if (v === 'settings') { ldUI(); $('oType').checked = !!S.opt.type; $('oSkip').value = S.opt.skip; skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
 }
 function renderSrc() {
   const rows = [['tatoeba', 'Example sentences (Tatoeba)', 'Built in, chosen for the 3,000 most common words']]
     .concat(U.books.map(b => ['book:' + b.id, b.title, 'Book · ' + b.chapters.length + ' chapters']))
-    .concat(U.texts.map(t => ['text:' + t.id, t.title, 'Text']));
+    .concat(U.texts.map(t => ['text:' + t.id, t.title, 'Text']))
+    .concat((U.manga || []).map(m => ['manga:' + m.id, m.title, 'Manga · ' + m.pages + ' pages']));
   const ro = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
   $('srcList').innerHTML = rows.map(([id, name, sub]) => `<label class="chk"><input type="checkbox" data-src="${esc(id)}"${srcOn(id) ? ' checked' : ''}><span>${esc(name)}<small>${esc(sub)}</small><small class="cnt" data-cnt="${esc(id)}">Counting sentences…</small></span></label>` +
     (id === 'tatoeba' ? '' : `<label class="chk sub"${srcOn(id) ? '' : ' hidden'}><input type="checkbox" data-ro="${esc(id)}"${ro(id) ? ' checked' : ''}><span>Only parts I've already read<small>Avoids spoilers. Turn off to use the whole thing.</small></span></label>`)).join('');
@@ -1121,6 +1322,9 @@ $('bImport').onclick = async () => {
   if (await importAny(t)) { $('tText').value = ''; $('tName').value = ''; }
 };
 $('lib').onclick = e => {
+  const mo = e.target.closest('[data-manga]'), mr = e.target.closest('[data-rmmanga]');
+  if (mo) { openManga(mo.dataset.manga); return; }
+  if (mr) { if (mr.dataset.armed !== '1') { mr.dataset.armed = '1'; mr.textContent = 'Tap to confirm'; return; } removeManga(mr.dataset.rmmanga); return; }
   const o = e.target.closest('[data-open]'), rm = e.target.closest('[data-rm]'), bk = e.target.closest('[data-book]'), rb = e.target.closest('[data-rmbook]');
   if (o) openText(o.dataset.open);
   if (bk) showBook(bk.dataset.book);

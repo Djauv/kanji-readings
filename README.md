@@ -23,3 +23,5 @@ The files in `data/` are derived from those sources and keep their licenses (CC 
 ## Tools
 
 `tools/` holds the scripts that build `data/` (`build_data.py`, `jlib.py`) and turn a Japanese text into a reading file for the Read section (`make_reader.py`). They expect the source datasets above checked out locally.
+
+`tools/mokuro_manga.py VOLUME.mokuro out.json "Title"` turns [mokuro](https://github.com/kha-white/mokuro) OCR output for a manga volume into a manga file with readings for every speech bubble. In the app: Read → Manga → Load manga, picking that file together with the volume's page images. Images and text stay on the device.
