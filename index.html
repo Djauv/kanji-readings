@@ -372,42 +372,73 @@ function nextNew() { for (let i = S.opt.skip; i < W.length; i++) if (!S.words[W[
 // how hard reviews are going right now: recent miss rate and words still being relearned
 function strain() {
   const L = (S.log || []).slice(-15), miss = L.length >= 5 ? L.filter(e => e[2] > 0).length / L.length : 0;
-  const learning = Object.values(S.words).filter(w => w.ivl === 0).length;
+  const learning = Object.values(S.units).filter(u => u.due !== undefined && u.ivl === 0).length;
   const cap = miss > .5 ? 0 : miss > .3 ? 3 : 12;
   return { miss, learning, newOk: learning < cap, hard: miss > .3 || learning >= cap };
 }
+// ---------- readings are what's scheduled: each kanji reading (彼|かれ) has its own interval and due date
+const HASK = /[一-鿿々〆]/;
+const sched = k => { const u = S.units[k]; return u && u.due !== undefined ? u : null; };
+function unitPool(k) {
+  const out = [], idx = unitIndex();
+  if (srcOn('tatoeba')) for (const sid of (idx.get(k) || [])) out.push('T' + sid);
+  for (const id of (BIDX.byUnit.get(k) || [])) out.push(id);
+  return out;
+}
+function nextNewUnit() {
+  for (let i = S.opt.skip; i < W.length; i++) {
+    if (W[i].mine || !sentencesFor(i).length) continue;
+    const bad = new Set(S.badU || []);
+    const u = W[i].u.find(u => HASK.test(u[0]) && !sched(ukey(u)) && !bad.has(ukey(u)) && unitPool(ukey(u)).length);
+    if (u) return { i, k: ukey(u) };
+  }
+  return null;
+}
+function migrateUnits() {
+  // first run with reading schedules: take each reading's schedule from the words that use it
+  if (S.uv === 1) return;
+  const t = today(), from = {};
+  for (const [wk, st] of Object.entries(S.words)) { const i = KI.get(wk); if (i === undefined) continue;
+    for (const u of W[i].u) { const k = ukey(u), f = from[k]; if (!f || st.due < f.due) from[k] = st; } }
+  for (const [k, us] of Object.entries(S.units)) {
+    if (us.due !== undefined) continue;
+    const f = from[k];
+    if (f) Object.assign(us, { ivl: f.ivl, ease: f.ease, reps: f.reps, lapses: f.lapses, due: f.due });
+    else { const iv = us.s >= .7 ? 4 : us.s >= .45 ? 2 : 0; Object.assign(us, { ivl: iv, ease: 2.5, reps: us.r || 0, lapses: us.w || 0, due: t + (iv ? 1 + Math.floor(Math.random() * iv) : 0) }); }
+  }
+  S.uv = 1; save();
+}
 function pick() {
-  rollDay();
-  const t = today(), recentCards = new Set((S.lastCards || []).flat());
-  const due = [];
-  for (const [k, st] of Object.entries(S.words)) if (st.due <= t && KI.has(k) && sentencesFor(KI.get(k)).length) due.push(KI.get(k));
-  due.sort((a, b) => S.words[W[a].k].due - S.words[W[b].k].due || a - b);
-  let target = due.find(i => !recentCards.has(W[i].k));
-  const st0 = strain();
-  // only bring in a new word when reviews are going well; otherwise go back to a due word, even a recent one
-  if (target === undefined) { const n = st0.newOk || !due.length ? nextNew() : -1; target = n >= 0 ? n : due[0]; }
-  if (target === undefined || target < 0) return null;
-  const nn = nextNew(), recent = new Set(S.recent || []);
-  const reviewing = !!S.words[W[target].k];
-  let pool = reviewing ? candidates(target) : sentencesFor(target);
+  rollDay(); migrateUnits();
+  const t = today(), recentU = new Set((S.lastCards || []).flat()), st0 = strain();
+  const due = Object.entries(S.units).filter(([k, u]) => u.due !== undefined && u.due <= t && unitPool(k).length).sort((a, b) => a[1].due - b[1].due).map(([k]) => k);
+  let target = due.find(k => !recentU.has(k)), newW = -1;
+  // only bring in a new reading when reviews are going well; otherwise go back to a due one, even a recent one
+  if (target === undefined) {
+    const nu = st0.newOk || !due.length ? nextNewUnit() : null;
+    if (nu) { target = nu.k; newW = nu.i; } else target = due[0];
+  }
+  if (target === undefined) return null;
+  const recent = new Set(S.recent || []);
+  let pool = newW >= 0 ? [...new Set([...sentencesFor(newW), ...unitPool(target)])] : unitPool(target);
   if (pool.length > 400) pool = pool.sort(() => Math.random() - .5).slice(0, 400);
   let best = null, bestScore = -1e9;
   for (const id of pool) {
     const s = getSent(id); if (!s) continue;
     let score = Math.random() * 3 - (recent.has(id) ? 50 : 0);
-    // the target has to be written with kanji here, or there's nothing to read (有る written ある)
-    if (!s.w.some(w => w.key === W[target].k && /[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l)))) score -= 200;
-    for (const w of s.w) {
-      if (w.key === W[target].k) continue;
-      const st = S.words[w.key];
-      if (st) score += st.due <= t ? 2 : 0;
-      else { const d = KI.get(w.key); score -= (d !== undefined && d < nn + 300 ? .7 : 2.5) * (st0.hard ? 4 : 1); }
-      if (w.u) score -= w.u.filter(u => !S.units[ukey(u)]).length * (st0.hard ? 6 : .4);   // readings you haven't met yet
+    // the reading has to be there, written in kanji (not ある for 有る)
+    if (!s.w.some(w => (w.u || []).some(u => ukey(u) === target && s.t.slice(w.o, w.o + w.l).includes(u[0])))) score -= 200;
+    if (newW >= 0 && !s.w.some(w => w.key === W[newW].k)) score -= 20;
+    for (const w of s.w) for (const u of (w.u || [])) {
+      const k = ukey(u); if (k === target) continue;
+      const us = sched(k);
+      if (us) score += us.due <= t ? 2 : 0;
+      else score -= st0.hard ? 6 : .5;                     // a reading you haven't learned yet
     }
     score -= s.t.length * .03;
     if (score > bestScore) { bestScore = score; best = s; }
   }
-  if (best) best.target = W[target].k;
+  if (best) best.target = target;
   return best;
 }
 
@@ -425,7 +456,7 @@ function show() {
   prepAsk(cur);
   // typing mode with nothing to type (the word only turns up in kana): put it off a day and pick again
   for (let i = 0; i < 5 && S.opt.type && !cur.ask; i++) {
-    const st = S.words[cur.target]; if (st && st.due <= today()) st.due = today() + 1;
+    const st = S.units[cur.target]; if (st && st.due !== undefined) { if (st.due <= today()) st.due = today() + 1; } else S.badU = [...(S.badU || []), cur.target].slice(-300);
     S.recent = [...(S.recent || []), cur.id].slice(-150);
     const nx = pick(); if (!nx) break;
     cur = nx; cur.missed = new Set(); cur.checked = false; prepAsk(cur);
@@ -471,24 +502,26 @@ function renderSent() {
     : 'Tap any word you can\'t read.' + (anyNew ? ' <b>Green</b> = a reading you haven\'t met yet.' : '');
 }
 // ---------- typing readings
+function askable(w, s, t) { return w.u.some(u => { const k = ukey(u), us = sched(k); return k === s.target || (us && us.due <= t); }); }
 function prepAsk(s) {
   s.ok = new Set(); s.qi = 0; s.last = ''; s.ask = null; s.first = null;
   // learning log: what each word looked like before this sentence
   const t0 = today(); s.shown = s.qStart = Date.now(); s.ans = {}; s.pre = {};
   s.w.forEach((w, n) => {
     if (!w.u || !w.u.length || !/[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l))) return;
-    const st = S.words[w.key]; if (w.key !== s.target && !(st && st.due <= t0)) return;
-    const us = w.u.map(ukey);
-    s.pre[n] = { st: st ? { ivl: st.ivl, ease: st.ease, reps: st.reps, lapses: st.lapses, due: st.due } : null, unseen: us.filter(k => !S.units[k]).length,
+    if (!askable(w, s, t0)) return;
+    // the reading most in need of review stands for the word in the log
+    const us = w.u.map(ukey), st = us.map(sched).filter(Boolean).sort((a, b) => a.due - b.due)[0];
+    s.pre[n] = { st: st ? { ivl: st.ivl, ease: st.ease, reps: st.reps, lapses: st.lapses, due: st.due } : null,
+      ust: us.map(k => { const u = sched(k); return u ? `${k}:${u.ivl}/${t0 - u.due}/${u.reps}/${u.lapses}` : k + ':new'; }).join(' '), unseen: us.filter(k => !S.units[k]).length,
       ustr: +(us.reduce((a, k) => a + ((S.units[k] || {}).s || 0), 0) / us.length).toFixed(3) };
   });
   if (!S.opt.type) return;
   const firstOf = new Map(), t = today(); s.first = {}; s.ask = [];
   s.w.forEach((w, n) => {
     if (!w.u || !w.u.length || !/[一-鿿々〆]/.test(s.t.slice(w.o, w.o + w.l))) return;
-    // only the word this sentence was picked for, and words that are due for review
-    const st = S.words[w.key];
-    if (w.key !== s.target && !(st && st.due <= t)) return;
+    // only words holding the reading this sentence was picked for, or a reading that's due
+    if (!askable(w, s, t)) return;
     // a word whose kanji readings were all asked earlier in this sentence isn't asked again;
     // it shows the earlier answer (行い then 行って: おこな is asked once)
     const us = w.u.map(ukey);
@@ -556,7 +589,8 @@ function logRows(s, t) {
     if (s.ask && f !== undefined && f !== n) continue;                 // repeats copy the first answer
     if (s.ask && f === undefined) continue;
     const st = p.st, res = s.missed.has(n) ? 0 : 1;
-    rows.push({ t: now, day: t, sess: SESS.id, pos: SESS.n, key: w.key, units: w.u.map(ukey).join(' '), target: w.key === s.target ? 1 : 0,
+    const ur = unitResults(s, n);
+    rows.push({ t: now, day: t, sess: SESS.id, pos: SESS.n, key: w.key, units: w.u.map(ukey).join(' '), ures: Object.entries(ur).map(([k, v]) => k + ':' + v).join(' '), ustate: p.ust, target: w.u.some(u => ukey(u) === s.target) ? 1 : 0,
       res, typed: a ? a.r : null, fixed: a && (a.r === 1) !== !!res ? 1 : 0, rt: a ? a.rt : null, ans: a ? a.typed : '', want: a ? a.want : '',
       isNew: st ? 0 : 1, ivl: st ? st.ivl : null, ease: st ? st.ease : null, reps: st ? st.reps : null, lapses: st ? st.lapses : null,
       overdue: st ? t - st.due : null, elapsed: st ? t - st.due + st.ivl : null, unseen: p.unseen, ustr: p.ustr,
@@ -566,7 +600,7 @@ function logRows(s, t) {
   SESS.n++;
   return rows;
 }
-const LCOLS = ['t', 'day', 'sess', 'pos', 'key', 'units', 'target', 'res', 'typed', 'fixed', 'rt', 'ans', 'want', 'isNew', 'ivl', 'ease', 'reps', 'lapses', 'overdue', 'elapsed', 'unseen', 'ustr', 'sid', 'len', 'nask', 'mode', 'dwell', 'recentMiss'];
+const LCOLS = ['t', 'day', 'sess', 'pos', 'key', 'units', 'ures', 'ustate', 'target', 'res', 'typed', 'fixed', 'rt', 'ans', 'want', 'isNew', 'ivl', 'ease', 'reps', 'lapses', 'overdue', 'elapsed', 'unseen', 'ustr', 'sid', 'len', 'nask', 'mode', 'dwell', 'recentMiss'];
 function logCSV(rows) {
   const q = v => v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
   return LCOLS.join(',') + '\n' + rows.map(r => LCOLS.map(c => q(r[c])).join(',')).join('\n') + '\n';
@@ -616,6 +650,35 @@ async function renderLearn() {
   $('pLearn').innerHTML = `<h2>How well reviews stick</h2><p class="note">Last 30 days: ${rows.length} reviews, ${pct(rows)} remembered${rt.length ? `, ${avg} on average to answer correctly` : ''}. By time since you last saw the word:</p>
     <div class="figs">${B.map(([l, a, b]) => { const r = rows.filter(x => x.elapsed >= a && x.elapsed <= b); return `<div class="fig"><strong>${pct(r)}</strong><span>${l} · ${r.length}</span></div>`; }).join('')}</div>`;
 }
+// which kanji readings in a word were right, from what was typed (日本: にっぽん → 日 ✓ 本 ✗)
+function unitResults(s, n) {
+  const w = s.w[n], res = {}, miss = s.missed.has(n), a = (s.ans || {})[n];
+  const keys = w.u.filter(u => HASK.test(u[0])).map(ukey);
+  if (!miss) { keys.forEach(k => res[k] = 1); return res; }
+  keys.forEach(k => res[k] = 0);
+  if (!a || !a.typed || a.r === 1) return res;        // gave up, or marked missed by hand: count every reading as missed
+  let got = a.typed, ui = 0;
+  const segs = w.segs;
+  segs.forEach(([x, r], si) => {
+    if (!r) { if (got.startsWith(toKana(x))) got = got.slice(x.length); return; }
+    const want = toKana(r), ks = [...x].filter(c => HASK.test(c)).map(() => keys[ui++]).filter(Boolean);
+    const ok = got.startsWith(want);
+    if (ok) got = got.slice(want.length);
+    else {   // skip ahead to where the next reading starts, if it's there
+      const nx = segs.slice(si + 1).find(([, r2]) => r2), j = nx ? got.indexOf(toKana(nx[1]), 1) : -1;
+      got = j > 0 ? got.slice(j) : got.slice(want.length);
+    }
+    for (const k of ks) res[k] = ok ? 1 : 0;
+  });
+  return res;
+}
+function schedUnit(k, ok, t) {
+  const us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: t });
+  if (us.due === undefined) Object.assign(us, ok ? { ivl: 2, ease: 2.5, reps: 1, lapses: 0, due: t + 2 } : { ivl: 0, ease: 2.5, reps: 0, lapses: 1, due: t });
+  else if (!ok) { us.lapses++; us.ease = Math.max(1.3, us.ease - .2); us.ivl = 0; us.due = t; }
+  else if (us.due <= t) { us.ivl = us.ivl === 0 ? 1 : Math.max(us.ivl + 1, Math.round(us.ivl * us.ease * (0.9 + Math.random() * 0.2))); us.ease = Math.min(3, us.ease + .05); us.reps++; us.due = t + us.ivl; }
+  us.t = Date.now();
+}
 function credit(u, ok, seen) {
   const k = ukey(u); if (seen.has(k + ok)) return; seen.add(k + ok);
   const t = today(), us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: t });
@@ -634,13 +697,16 @@ function finish() {
   const s = cur, t = today();
   prev = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), wl: W.length, cur: s };
   prev.logP = logAdd(logRows(s, t));
-  const seen = new Set(), done = new Set(), keys = [];
+  const seen = new Set(), done = new Set(), keys = [], uDone = new Set();
   s.w.forEach((w, n) => {
     const miss = s.missed.has(n);
     if (s.first && s.first[n] === undefined && !miss) return;   // typing mode: words you weren't asked are left alone
-    for (const u of w.u) credit(u, !miss, seen);
+    if (!s.first && !(s.pre || {})[n] && !miss) return;         // tap mode: likewise only words holding a due or target reading
+    const ur = unitResults(s, n);
+    for (const [k, ok] of Object.entries(ur)) { if (uDone.has(k)) continue; uDone.add(k); keys.push(k); schedUnit(k, !!ok, t); }
+    for (const u of w.u) credit(u, ur[ukey(u)] !== undefined ? !!ur[ukey(u)] : !miss, seen);
     if (!miss && !KI.has(w.key)) return;          // an unknown word you could read: readings credited, no card
-    if (done.has(w.key)) return; done.add(w.key); keys.push(w.key);
+    if (done.has(w.key)) return; done.add(w.key);
     const i = ensureCustom(w, s), k = W[i].k;
     if (miss && s.sid !== undefined && !(W[i].x || []).some(e => e[0] === s.sid)) {
       const l = U.sent[k] = U.sent[k] || []; if (!l.includes(s.sid)) l.push(s.sid);
@@ -653,24 +719,10 @@ function finish() {
       st.lapses++; st.ease = Math.max(1.3, st.ease - .2); st.ivl = 0; st.due = t;
     } else if (st.due <= t) {
       st.ivl = st.ivl === 0 ? 1 : Math.max(st.ivl + 1, Math.round(st.ivl * st.ease * (0.9 + Math.random() * 0.2)));
-      const weak = W[i].u.some(u => (S.units[ukey(u)] || {}).s < .45);
-      if (weak) st.ivl = Math.max(1, Math.round(st.ivl * .6));
       st.ease = Math.min(3, st.ease + .05); st.reps++; st.due = t + st.ivl;
     }
     st.t = Date.now();
   });
-  // the sentence may test the target's kanji reading through another word
-  if (s.target && !done.has(s.target) && S.words[s.target]) {
-    const ti = KI.get(s.target), tu = new Set(W[ti].u.map(ukey));
-    let hit = false, miss = false;
-    s.w.forEach((w, n) => { if (w.u.some(u => tu.has(ukey(u)))) { hit = true; if (s.missed.has(n)) miss = true; } });
-    const st = S.words[s.target];
-    if (miss) { st.lapses++; st.ease = Math.max(1.3, st.ease - .2); st.ivl = 0; st.due = t; }
-    else if (hit && st.due <= t) { st.ivl = st.ivl === 0 ? 1 : Math.max(st.ivl + 1, Math.round(st.ivl * st.ease)); st.reps++; st.due = t + st.ivl; }
-    else if (!hit && st.due <= t) { st.due = t; }
-    st.t = Date.now();
-    keys.push(s.target);
-  }
   S.recent = [...(S.recent || []), s.id].slice(-150);
   S.lastCards = [...(S.lastCards || []), keys].slice(-3);
   S.day.done++;
