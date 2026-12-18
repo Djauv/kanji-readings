@@ -1559,6 +1559,25 @@ async function syncNow(first) {
     }
     SY.pendingBooks = [];
     save0(); saveU();
+    // books and manga that Claude put straight into the repo show up in the library
+    if (repo) {
+      const ls = async dir => { const r = await rs(`/repos/${RS.repo}/contents/${dir}?ref=${RS.branch}`); return r.ok ? r.json() : []; };
+      for (const f of await ls('books').catch(() => [])) {
+        const id = f.name.replace(/\.json$/, ''); if (f.type !== 'file' || U.books.some(b => b.id === id)) continue;
+        const txt = await rsGet('books/' + f.name).catch(() => null); if (!txt) continue;
+        const book = JSON.parse(txt); for (const c of book.chapters) c.tokens = c.tokens.map(expandTok);
+        await putBook(book); U.books.push({ id: book.id, title: book.title, chapters: book.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })) });
+        (SY.rup = SY.rup || {})['b:' + book.id] = bookSig(book);
+      }
+      U.manga = U.manga || []; U.mangaProg = U.mangaProg || {};
+      for (const f of await ls('manga').catch(() => [])) {
+        if (f.type !== 'dir' || U.manga.some(m => m.id === f.name)) continue;
+        const txt = await rsGet(`manga/${f.name}/vol.json`).catch(() => null); if (!txt) continue;
+        const v = JSON.parse(txt); v.id = f.name; await mPut('vols', [v]);
+        U.manga.push({ id: v.id, title: v.title, pages: v.pages.length }); U.mangaProg[v.id] = U.mangaProg[v.id] || { done: 0, page: 0, tapped: {} };
+        (SY.rup = SY.rup || {})['m:' + v.id] = v.pages.length; SY.rup['mi:' + v.id] = v.pages.length;
+      }
+    }
     // manga: fetch the bubble text of volumes this device hasn't got; pages come down when you look at them
     if (repo) for (const m of (U.manga || [])) {
       if (await mGet('vols', m.id).catch(() => null)) continue;
