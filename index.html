@@ -108,7 +108,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 .sent,#rText,#mText{-webkit-touch-callout:none}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:88vw;opacity:0;pointer-events:none;transition:.2s;z-index:50}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-.cmp{margin-top:10px;display:grid;gap:6px;max-height:34vh;overflow-y:auto}
+.cmp{margin-top:8px;display:grid;gap:6px;max-height:34vh;overflow-y:auto;padding:3px}
 .cr{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .ck{font:700 26px/1 var(--jp);color:var(--ink);margin-right:4px}
 .cc{font:500 15px/1.2 var(--jp);background:var(--panel);color:var(--ink);border-radius:8px;padding:5px 8px}
@@ -595,7 +595,13 @@ function pick() {
     // the reading has to be there, written in kanji (not ある for 有る)
     const tw = s.w.find(w => !isNameW(s, w) && (w.u || []).some(u => ukey(u) === target && s.t.slice(w.o, w.o + w.l).includes(u[0])));
     if (!tw) score -= 200;
-    else for (const u of tw.u) if (ukey(u) !== target && HASK.test(u[0]) && !sched(ukey(u))) score -= 4;   // the word would bring in another new reading too
+    // a word you'll be asked that holds a reading you haven't learned would bring that reading in too:
+    // fine now and then while learning new ones, but not on a review card or past today's limit
+    const tgNew = !sched(target);
+    for (const w of s.w) {
+      if (isNameW(s, w) || !(w === tw || w.u.some(u => dueHere(ukey(u), t)))) continue;
+      for (const u of w.u) if (ukey(u) !== target && HASK.test(u[0]) && !sched(ukey(u))) score -= tgNew && !capHit ? 4 : 40;
+    }
     if (newW >= 0 && !s.w.some(w => w.key === W[newW].k)) score -= 20;
     for (const w of s.w) for (const u of (w.u || [])) {
       const k = ukey(u); if (k === target || isNameW(s, w)) continue;
