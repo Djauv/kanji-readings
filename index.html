@@ -106,6 +106,20 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 .sent,#rText,#mText{-webkit-touch-callout:none}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:88vw;opacity:0;pointer-events:none;transition:.2s;z-index:50}
 #toast.on{opacity:1;transform:translate(-50%,0)}
+.cmp{margin-top:10px;display:grid;gap:6px}
+.cr{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.ck{font:700 26px/1 var(--jp);color:var(--ink);margin-right:4px}
+.cc{font:500 15px/1.2 var(--jp);background:var(--panel);color:var(--ink);border-radius:8px;padding:5px 8px}
+.cc b{font-weight:700;margin-right:5px;color:var(--soft)}
+.cc.cur{box-shadow:0 0 0 2px var(--red)}.cc.cur b{color:var(--red)}
+.today{background:var(--panel);border-radius:14px;padding:12px 14px;margin-bottom:22px}
+.today .th{display:flex;justify-content:space-between;align-items:center}.today h2{margin:0}
+.tnav{background:none;font-size:24px;min-height:40px;width:40px;padding:0;color:var(--ink)}.tnav:disabled{opacity:.25}
+.tfigs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 4px;font-size:13px;color:var(--soft)}
+.tfigs strong{display:block;font-size:24px;color:var(--ink);line-height:1.2}
+.today h3{font-size:14px;margin:12px 0 6px;color:var(--soft);font-weight:600}
+.tchips{display:flex;flex-wrap:wrap;gap:5px}.tmore{flex-basis:100%}.tmore summary{font-size:13px;color:var(--soft);padding:4px 0;cursor:pointer}.tmore .tchips{margin-top:4px}
+.tc{font:600 18px/1.1 var(--jp);background:var(--bg);border-radius:8px;padding:4px 7px}.tc small{font-size:12px;color:var(--soft);margin-left:3px;font-weight:500}
 .studies{display:grid;gap:10px;margin-bottom:22px}
 .study{background:var(--panel);border-radius:14px;padding:12px 14px}
 .study .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
@@ -137,6 +151,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     <div class="fig"><strong id="pKanji">0</strong><span>kanji met</span></div>
     <div class="fig"><strong id="pReads">0</strong><span>readings met</span></div>
   </div>
+  <div class="today" id="pToday"></div>
   <h2>Your studies</h2>
   <p class="note">The bar is how much of the text uses readings you're fairly confident in: ones you've recalled with at least a week between reviews. Names aren't counted.</p>
   <div class="studies" id="pStudies"></div>
@@ -640,8 +655,31 @@ function renderSent() {
   }
   const nm = s.missed.size;
   $('hint').innerHTML = s.checked
-    ? (nm ? `<em>${nm} missed.</em> Tap any other word you misread, then Next.` : 'All read. Tap any word you misread, then Next.')
+    ? (nm ? `<em>${nm} missed.</em> Tap any other word you misread, then Next.` + compareHtml(s) : 'All read. Tap any word you misread, then Next.')
     : 'Tap any word you can\'t read.' + (anyNew ? ' <b>Green</b> = a reading you haven\'t met yet.' : '');
+}
+// ---------- after a miss: the readings of that kanji you've studied, each with a word that uses it
+function exampleWord(c, r, notKey) {
+  let best = -1;
+  for (let i = 0; i < W.length; i++) {
+    const w = W[i]; if (w.k === notKey || !w.w.includes(c) || !w.u.some(u => u[0] === c && u[1] === r)) continue;
+    if (S.words[w.k]) return w.w;
+    if (best < 0) best = i;
+  }
+  return best >= 0 ? W[best].w : null;
+}
+function compareHtml(s) {
+  const rows = [], seenK = new Set();
+  for (const n of [...s.missed].sort((a, b) => a - b)) {
+    const w = s.w[n]; if (!w || isNameW(s, w)) continue;
+    for (const u of (w.u || [])) {
+      const [c, r] = u; if (!HASK.test(c) || c.length > 1 || seenK.has(c) || rows.length >= 2) continue; seenK.add(c);
+      const rs = [r, ...Object.keys(S.units).filter(k => k[0] === c && k[1] === '|' && S.units[k].due !== undefined).map(k => k.slice(2)).filter(x => x !== r)].slice(0, 5);
+      const here = s.t.slice(w.o, w.o + w.l);
+      rows.push(`<div class="cr"><span class="ck">${esc(c)}</span>${rs.map(x => { const ex = x === r ? (exampleWord(c, x, w.key) || here) : exampleWord(c, x); return `<span class="cc${x === r ? ' cur' : ''}"><b>${esc(x)}</b>${ex ? esc(ex) : ''}</span>`; }).join('')}</div>`);
+    }
+  }
+  return rows.length ? `<div class="cmp">${rows.join('')}</div>` : '';
 }
 // ---------- typing readings
 function askable(w, s, t) { return !isNameW(s, w) && w.u.some(u => { const k = ukey(u); return k === s.target || dueHere(k, t); }); }
@@ -814,8 +852,22 @@ function unitResults(s, n) {
   });
   return res;
 }
-function schedUnit(k, ok, t) {
+// ---------- what happened each day, for the Today card in Progress (kept 60 days, synced)
+const confident = u => !!u && u.due !== undefined && u.ivl >= 7 && u.reps >= 2;
+function dayStat(t) {
+  const ds = S.ds || (S.ds = {});
+  for (const d in ds) if (+d < t - 60) delete ds[d];
+  return ds[t] || (ds[t] = { n: 0, ms: 0, ok: 0, miss: 0, nu: [], cf: [], ms2: [] });
+}
+function schedUnit(k, ok, t, quiet) {
   const us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: t });
+  if (!quiet) {
+    const d = dayStat(t), add = (a, x) => { if (!a.includes(x)) a.push(x); };
+    if (us.due === undefined) add(d.nu, k);
+    else if (us.due <= t || !ok) { ok ? d.ok++ : d.miss++; if (!ok) add(d.ms2, k); }
+    const was = confident(us);
+    queueMicrotask(() => { if (!was && confident(S.units[k])) add(dayStat(t).cf, k); });
+  }
   if (us.due === undefined) Object.assign(us, ok ? { ivl: 2, ease: 2.5, reps: 1, lapses: 0, due: t + 2 } : { ivl: 0, ease: 2.5, reps: 0, lapses: 1, due: t }, { m: curMode() });
   else if (!ok) { us.lapses++; us.ease = Math.max(1.3, us.ease - .2); us.ivl = 0; us.due = t; }
   else if (us.due <= t) { us.ivl = us.ivl === 0 ? 1 : Math.max(us.ivl + 1, Math.round(us.ivl * us.ease * (0.9 + Math.random() * 0.2))); us.ease = Math.min(3, us.ease + .05); us.reps++; us.due = t + us.ivl; }
@@ -839,6 +891,7 @@ function finish() {
   const s = cur, t = today();
   prev = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), wl: W.length, cur: s };
   prev.logP = logAdd(logRows(s, t));
+  { const d = dayStat(t); d.n++; d.ms += Math.min(Date.now() - (s.shown || Date.now()), 5 * 60e3); }
   const seen = new Set(), done = new Set(), keys = [], uDone = new Set();
   s.w.forEach((w, n) => {
     const miss = s.missed.has(n);
@@ -884,8 +937,24 @@ function speak() {
 }
 
 // ---------- progress
+let todayOff = 0;
+function renderToday() {
+  const t = today() - todayOff, d = (S.ds || {})[t], el = $('pToday');
+  const nav = `<button type="button" class="tnav" data-d="1" aria-label="Day before"${todayOff >= 60 ? ' disabled' : ''}>‹</button><button type="button" class="tnav" data-d="-1" aria-label="Next day"${todayOff ? '' : ' disabled'}>›</button>`;
+  const label = todayOff === 0 ? 'Today' : todayOff === 1 ? 'Yesterday' : new Date(Date.now() - todayOff * 864e5).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  const chip = k => { const [c, r] = k.split('|'); return `<span class="tc">${esc(c)}<small>${esc(r)}</small></span>`; };
+  const chips = ks => ks.length <= 18 ? ks.map(chip).join('') : ks.slice(0, 15).map(chip).join('') + `<details class="tmore"><summary>${ks.length - 15} more</summary><div class="tchips">${ks.slice(15).map(chip).join('')}</div></details>`;
+  if (!d || !d.n) { el.innerHTML = `<div class="th"><h2>${label}</h2><span>${nav}</span></div><p class="note">No study${todayOff ? ' that day' : ' yet today'}.</p>`; return; }
+  const rv = d.ok + d.miss, min = Math.max(1, Math.round(d.ms / 60e3));
+  el.innerHTML = `<div class="th"><h2>${label}</h2><span>${nav}</span></div>
+    <div class="tfigs"><div><strong>${d.n}</strong>sentences</div><div><strong>${min}</strong>minute${min === 1 ? '' : 's'}</div><div><strong>${rv ? Math.round(d.ok / rv * 100) + '%' : '–'}</strong>reviews right${rv ? ` (${d.ok}/${rv})` : ''}</div></div>
+    ${d.cf.length ? `<h3>Now confident (${d.cf.length})</h3><div class="tchips">${chips(d.cf)}</div>` : ''}
+    ${d.nu.length ? `<h3>New readings (${d.nu.length})</h3><div class="tchips">${chips(d.nu)}</div>` : ''}
+    ${d.ms2.length ? `<h3>Missed (${d.ms2.length})</h3><div class="tchips">${chips(d.ms2)}</div>` : ''}`;
+}
+$('pToday').onclick = e => { const b = e.target.closest('.tnav'); if (!b || b.disabled) return; todayOff = Math.max(0, Math.min(60, todayOff + +b.dataset.d)); renderToday(); };
 function renderStudies() {
-  const t = today(), known = k => { const u = sched(k); return !!u && u.ivl >= 7 && u.reps >= 2; };   // fairly confident: recalled at a week or more apart
+  const t = today(), known = k => confident(S.units[k]);   // fairly confident: recalled at a week or more apart
   const cov = c => { if (!c || !c.total) return 0; let n = 0; for (const [k, v] of c.cnt) if (known(k)) n += v; return n / c.total; };
   const g = cov(genCount()), bk = [...BCNT.values()].map(cov);
   const rows = modeList().map(m => {
@@ -899,7 +968,7 @@ function renderStudies() {
   $('pStudies').innerHTML = rows.join('');
 }
 function renderProgress() {
-  renderStudies(); if (!BCNT.size && (U.books.length || (U.manga || []).length)) buildBookIndex().then(renderStudies).catch(() => {});
+  todayOff = 0; renderToday(); renderStudies(); if (!BCNT.size && (U.books.length || (U.manga || []).length)) buildBookIndex().then(renderStudies).catch(() => {});
   const byK = {};
   for (const [k, us] of Object.entries(S.units)) { const [c, r] = k.split('|'); (byK[c] = byK[c] || []).push([r, us]); }
   $('pWords').textContent = Object.keys(S.words).filter(k => KI.has(k)).length;
@@ -1144,7 +1213,7 @@ function readerApply() {
 function readCredit(k, day, src) {
   const us = sched(k);
   if (!us) Object.assign(S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: day }), { ivl: 3, ease: 2.5, reps: 1, lapses: 0, due: day + 3, t: Date.now(), m: src });
-  else if (us.due <= day) schedUnit(k, true, day);
+  else if (us.due <= day) schedUnit(k, true, day, true);
 }
 
 // ---------- manga: speech bubbles from mokuro OCR, page images kept in IndexedDB
@@ -1661,6 +1730,7 @@ function mergeState(R) {
   if (cut > (S.resetAt || 0)) { S.resetAt = cut; dropBefore(cut); }
   for (const [k, v] of Object.entries(rS.words || {})) if ((v.t || 0) >= cut) S.words[k] = S.words[k] ? newer(S.words[k], v) : v;
   for (const [k, v] of Object.entries(rS.units || {})) if ((v.t || 0) >= cut) S.units[k] = S.units[k] ? newer(S.units[k], v) : v;
+  for (const [d, v] of Object.entries(rS.ds || {})) { S.ds = S.ds || {}; if (!S.ds[d] || (v.n || 0) > (S.ds[d].n || 0)) S.ds[d] = v; }
   if ((rS.optT || 0) > (S.optT || 0)) { S.opt = rS.opt; S.optT = rS.optT; if (JSON.stringify(rS.opt.names || {}) !== JSON.stringify(NMS ? Object.fromEntries(NMS) : {})) { NMS = null; ORD = null; BCNT.clear(); } }
   U.cards = { ...(rU.cards || {}), ...U.cards };
   for (const [k, l] of Object.entries(rU.sent || {})) {
