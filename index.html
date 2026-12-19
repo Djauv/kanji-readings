@@ -120,6 +120,10 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 .today h3{font-size:14px;margin:12px 0 6px;color:var(--soft);font-weight:600}
 .tchips{display:flex;flex-wrap:wrap;gap:5px}.tmore{flex-basis:100%}.tmore summary{font-size:13px;color:var(--soft);padding:4px 0;cursor:pointer}.tmore .tchips{margin-top:4px}
 .tc{font:600 18px/1.1 var(--jp);background:var(--bg);border-radius:8px;padding:4px 7px}.tc small{font-size:12px;color:var(--soft);margin-left:3px;font-weight:500}
+.heat{background:var(--panel);border-radius:14px;padding:12px 14px;margin-bottom:22px}.heat .th{display:flex;justify-content:space-between;align-items:center}.heat h2{margin:0}
+.hscroll{overflow-x:auto;padding:6px 0 4px;scrollbar-width:none}.hscroll::-webkit-scrollbar{display:none}.hscroll svg{display:block}
+.hstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:12px;color:var(--soft);margin-top:6px}.hstats strong{display:block;font-size:20px;color:var(--ink);line-height:1.2}
+.tough{display:grid;gap:8px;margin-bottom:22px}.tough .cr{background:var(--panel);border-radius:12px;padding:8px 10px}.tough .cc{background:var(--bg)}.tm{font-size:12px;color:var(--soft);margin-left:auto}
 .studies{display:grid;gap:10px;margin-bottom:22px}
 .study{background:var(--panel);border-radius:14px;padding:12px 14px}
 .study .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
@@ -152,6 +156,8 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     <div class="fig"><strong id="pReads">0</strong><span>readings met</span></div>
   </div>
   <div class="today" id="pToday"></div>
+  <div class="heat" id="pHeat"></div>
+  <div id="pTough"></div>
   <h2>Your studies</h2>
   <p class="note">The bar is how much of the text uses readings you're fairly confident in: ones you've recalled with at least a week between reviews. Names aren't counted.</p>
   <div class="studies" id="pStudies"></div>
@@ -572,7 +578,7 @@ function pick() {
     if (nu) { target = nu.k; newW = nu.i; } else target = due[0];
   }
   if (target === undefined) return null;
-  const recent = new Set(S.recent || []);
+  const recent = new Set(S.recent || []), tgTough = !!(S.units[target] || {}).tough;
   let pool = newW >= 0 ? [...new Set([...sentencesFor(newW), ...unitPool(target, mode)])] : unitPool(target, mode);
   if (pool.length > 400) pool = pool.sort(() => Math.random() - .5).slice(0, 400);
   let best = null, bestScore = -1e9;
@@ -585,10 +591,10 @@ function pick() {
     for (const w of s.w) for (const u of (w.u || [])) {
       const k = ukey(u); if (k === target || isNameW(s, w)) continue;
       const us = sched(k);
-      if (us) score += dueHere(k, t) ? 2 : 0;
-      else score -= st0.hard ? 6 : .5;                     // a reading you haven't learned yet
+      if (us) score += dueHere(k, t) && !tgTough ? 2 : 0;
+      else score -= st0.hard || tgTough ? 6 : .5;          // a reading you haven't learned yet
     }
-    score -= s.t.length * .03;
+    score -= s.t.length * (tgTough ? .12 : .03);         // tough reading: a short, easy sentence
     if (score > bestScore) { bestScore = score; best = s; }
   }
   if (best) best.target = target;
@@ -853,6 +859,7 @@ function unitResults(s, n) {
   return res;
 }
 // ---------- what happened each day, for the Today card in Progress (kept 60 days, synced)
+const TOUGH = 4;   // misses before a reading counts as tough
 const confident = u => !!u && u.due !== undefined && u.ivl >= 7 && u.reps >= 2;
 function dayStat(t) {
   const ds = S.ds || (S.ds = {});
@@ -869,8 +876,13 @@ function schedUnit(k, ok, t, quiet) {
     queueMicrotask(() => { if (!was && confident(S.units[k])) add(dayStat(t).cf, k); });
   }
   if (us.due === undefined) Object.assign(us, ok ? { ivl: 2, ease: 2.5, reps: 1, lapses: 0, due: t + 2 } : { ivl: 0, ease: 2.5, reps: 0, lapses: 1, due: t }, { m: curMode() });
-  else if (!ok) { us.lapses++; us.ease = Math.max(1.3, us.ease - .2); us.ivl = 0; us.due = t; }
-  else if (us.due <= t) { us.ivl = us.ivl === 0 ? 1 : Math.max(us.ivl + 1, Math.round(us.ivl * us.ease * (0.9 + Math.random() * 0.2))); us.ease = Math.min(3, us.ease + .05); us.reps++; us.due = t + us.ivl; }
+  else if (!ok) { us.lapses++; us.ease = Math.max(1.3, us.ease - .2); us.ivl = 0; us.due = t; us.run = 0; if (us.lapses >= TOUGH) us.tough = 1; }
+  else if (us.due <= t) {
+    // a tough reading grows slowly (×1.5) until it's been right 3 reviews in a row
+    const mult = us.tough ? 1.5 : us.ease * (0.9 + Math.random() * 0.2);
+    us.ivl = us.ivl === 0 ? 1 : Math.max(us.ivl + 1, Math.round(us.ivl * mult)); us.ease = Math.min(3, us.ease + .05); us.reps++; us.due = t + us.ivl;
+    us.run = (us.run || 0) + 1; if (us.tough && us.run >= 3) delete us.tough;
+  }
   us.t = Date.now();
 }
 function credit(u, ok, seen) {
@@ -891,7 +903,7 @@ function finish() {
   const s = cur, t = today();
   prev = { S: JSON.stringify(S), cards: JSON.stringify(U.cards), sent: JSON.stringify(U.sent), wl: W.length, cur: s };
   prev.logP = logAdd(logRows(s, t));
-  { const d = dayStat(t); d.n++; d.ms += Math.min(Date.now() - (s.shown || Date.now()), 5 * 60e3); }
+  { const d = dayStat(t); d.n++; d.ms += Math.min(Date.now() - (s.shown || Date.now()), 5 * 60e3); const h = S.heat || (S.heat = {}); h[t] = (h[t] || 0) + 1; }
   const seen = new Set(), done = new Set(), keys = [], uDone = new Set();
   s.w.forEach((w, n) => {
     const miss = s.missed.has(n);
@@ -937,6 +949,49 @@ function speak() {
 }
 
 // ---------- progress
+// ---------- heatmap: sentences studied per day, a year at a time
+let heatYear = 0;
+function heatBackfill() {
+  // days studied before the heatmap existed, from the learning log on this device
+  if (S.heatBF) return;
+  logAll().then(rows => {
+    const per = {}; for (const r of rows) (per[r.day] = per[r.day] || new Set()).add(r.sess + ':' + r.pos);
+    const h = S.heat || (S.heat = {}); for (const d in per) h[d] = Math.max(h[d] || 0, per[d].size);
+    S.heatBF = 1; save(); renderHeat();
+  });
+}
+function renderHeat() {
+  const h = S.heat || {}, t0 = today(), cell = 13, gap = 3;
+  const dayDate = d => new Date(Date.now() - (t0 - d) * 864e5);
+  const yr = new Date().getFullYear() - heatYear;
+  const start = t0 - Math.round((Date.now() - new Date(yr, 0, 1)) / 864e5), end = heatYear ? start + Math.round((new Date(yr, 11, 31) - new Date(yr, 0, 1)) / 864e5) : t0;
+  const pad = dayDate(start).getDay(), vals = Object.values(h).filter(v => v > 0).sort((a, b) => a - b);
+  const q = f => vals.length ? vals[Math.min(vals.length - 1, Math.floor(vals.length * f))] : 1;
+  const lv = [q(.25), q(.5), q(.75)], color = v => !v ? 'var(--line)' : v <= lv[0] ? '#c6e48b' : v <= lv[1] ? '#7bc96f' : v <= lv[2] ? '#239a3b' : '#196127';
+  let rects = '', cols = 0;
+  for (let d = start; d <= end; d++) { const i = d - start + pad, c = Math.floor(i / 7), r = i % 7; cols = c + 1;
+    rects += `<rect x="${c * (cell + gap)}" y="${r * (cell + gap)}" width="${cell}" height="${cell}" rx="2" fill="${color(h[d] || 0)}"${d === t0 ? ' stroke="var(--ink)" stroke-width="1.5"' : ''}><title>${dayDate(d).toLocaleDateString()}: ${h[d] || 0} sentences</title></rect>`; }
+  // stats over every day since you started
+  const days = Object.keys(h).map(Number).filter(d => h[d] > 0).sort((a, b) => a - b);
+  const first = days[0], span = first === undefined ? 0 : t0 - first + 1, tot = days.reduce((a, d) => a + h[d], 0);
+  let best = 0, run = 0, prevD = null; for (const d of days) { run = prevD === d - 1 ? run + 1 : 1; best = Math.max(best, run); prevD = d; }
+  let curS = 0; for (let d = h[t0] ? t0 : t0 - 1; h[d] > 0; d--) curS++;
+  const W2 = cols * (cell + gap);
+  $('pHeat').innerHTML = `<div class="th"><h2>${yr}</h2><span><button type="button" class="tnav" data-y="1" aria-label="Year before"${first !== undefined && start > first ? '' : ' disabled'}>‹</button><button type="button" class="tnav" data-y="-1" aria-label="Next year"${heatYear ? '' : ' disabled'}>›</button></span></div>
+    <div class="hscroll"><svg width="${W2}" height="${7 * (cell + gap)}" viewBox="0 0 ${W2} ${7 * (cell + gap)}">${rects}</svg></div>
+    <div class="hstats"><div><strong>${days.length ? Math.round(tot / days.length) : 0}</strong>daily average</div><div><strong>${span ? Math.round(days.length / span * 100) : 0}%</strong>days studied</div><div><strong>${best}</strong>longest streak</div><div><strong>${curS}</strong>current streak</div></div>`;
+  const sc = $('pHeat').querySelector('.hscroll'); sc.scrollLeft = sc.scrollWidth;
+}
+$('pHeat').onclick = e => { const b = e.target.closest('.tnav'); if (!b || b.disabled) return; heatYear = Math.max(0, heatYear + +b.dataset.y); renderHeat(); };
+// ---------- tough readings: missed TOUGH+ times and not yet right 3 reviews running
+function renderTough() {
+  const ks = Object.keys(S.units).filter(k => S.units[k].tough && S.units[k].due !== undefined).sort((a, b) => S.units[b].lapses - S.units[a].lapses);
+  if (!ks.length) { $('pTough').innerHTML = ''; return; }
+  $('pTough').innerHTML = `<h2>Tough readings</h2><p class="note">Missed ${TOUGH} or more times. They get short, easy sentences and come back sooner until you've got them right 3 reviews in a row.</p><div class="tough">` +
+    ks.map(k => { const [c, r] = k.split('|'), u = S.units[k];
+      const others = Object.keys(S.units).filter(x => x[0] === c && x[1] === '|' && x !== k && S.units[x].due !== undefined).map(x => x.slice(2)).slice(0, 4);
+      return `<div class="cr"><span class="ck">${esc(c)}</span><span class="cc cur"><b>${esc(r)}</b>${esc(exampleWord(c, r) || '')}</span>${others.map(x => `<span class="cc"><b>${esc(x)}</b>${esc(exampleWord(c, x) || '')}</span>`).join('')}<span class="tm">${u.lapses} misses${u.run ? ` · ${u.run}/3 right` : ''}</span></div>`; }).join('') + '</div>';
+}
 let todayOff = 0;
 function renderToday() {
   const t = today() - todayOff, d = (S.ds || {})[t], el = $('pToday');
@@ -968,7 +1023,7 @@ function renderStudies() {
   $('pStudies').innerHTML = rows.join('');
 }
 function renderProgress() {
-  todayOff = 0; renderToday(); renderStudies(); if (!BCNT.size && (U.books.length || (U.manga || []).length)) buildBookIndex().then(renderStudies).catch(() => {});
+  todayOff = 0; heatYear = 0; renderToday(); renderHeat(); heatBackfill(); renderTough(); renderStudies(); if (!BCNT.size && (U.books.length || (U.manga || []).length)) buildBookIndex().then(renderStudies).catch(() => {});
   const byK = {};
   for (const [k, us] of Object.entries(S.units)) { const [c, r] = k.split('|'); (byK[c] = byK[c] || []).push([r, us]); }
   $('pWords').textContent = Object.keys(S.words).filter(k => KI.has(k)).length;
@@ -1730,6 +1785,7 @@ function mergeState(R) {
   if (cut > (S.resetAt || 0)) { S.resetAt = cut; dropBefore(cut); }
   for (const [k, v] of Object.entries(rS.words || {})) if ((v.t || 0) >= cut) S.words[k] = S.words[k] ? newer(S.words[k], v) : v;
   for (const [k, v] of Object.entries(rS.units || {})) if ((v.t || 0) >= cut) S.units[k] = S.units[k] ? newer(S.units[k], v) : v;
+  for (const [d, v] of Object.entries(rS.heat || {})) { S.heat = S.heat || {}; S.heat[d] = Math.max(S.heat[d] || 0, v); }
   for (const [d, v] of Object.entries(rS.ds || {})) { S.ds = S.ds || {}; if (!S.ds[d] || (v.n || 0) > (S.ds[d].n || 0)) S.ds[d] = v; }
   if ((rS.optT || 0) > (S.optT || 0)) { S.opt = rS.opt; S.optT = rS.optT; if (JSON.stringify(rS.opt.names || {}) !== JSON.stringify(NMS ? Object.fromEntries(NMS) : {})) { NMS = null; ORD = null; BCNT.clear(); } }
   U.cards = { ...(rU.cards || {}), ...U.cards };
