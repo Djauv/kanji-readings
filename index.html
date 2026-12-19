@@ -189,7 +189,8 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 #writer{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column;gap:10px;padding:calc(14px + env(safe-area-inset-top)) 18px calc(16px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
 #writer[hidden]{display:none}
 .wrtop{display:flex;justify-content:space-between;align-items:center;min-height:40px;color:var(--soft);font-size:14px}
-#wrHead{display:flex;align-items:baseline;gap:12px}
+#wrHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px}#wrHead .wm{flex-basis:100%;font-size:15px;color:var(--soft);margin-top:-4px}
+.cm{font-size:12px;color:var(--soft);margin-right:4px;max-width:9em;line-height:1.2}
 #wrHead .wk{font:700 44px/1 var(--jp)}#wrHead .wr{font:700 26px/1 var(--jp);color:var(--red)}#wrHead .ww{font:500 18px/1 var(--jp);color:var(--soft)}
 #writer .note{margin:0}
 .pad{position:relative;background:var(--panel);border-radius:16px;overflow:hidden;touch-action:none}
@@ -731,7 +732,7 @@ function compareHtml(s) {
       const [c, r] = u; if (!HASK.test(c) || seenK.has(c) || rows.length >= 6) continue; seenK.add(c);
       const rs = [r, ...Object.keys(S.units).filter(k => k.startsWith(c + '|') && S.units[k].due !== undefined).map(k => k.slice(c.length + 1)).filter(x => x !== r)].slice(0, 5);
       const here = s.t.slice(w.o, w.o + w.l);
-      rows.push(`<div class="cr"><span class="ck">${esc(c)}</span>${rs.map(x => { const ex = x === r ? (exampleWord(c, x, w.key) || here) : exampleWord(c, x); return `<span class="cc${x === r ? ' cur' : ''}"><b>${esc(x)}</b>${ex ? esc(ex) : ''}</span>`; }).join('')}</div>`);
+      rows.push(`<div class="cr"><span class="ck">${esc(c)}</span>${meanOf(c) ? `<span class="cm">${esc(meanOf(c).split(', ')[0])}</span>` : ''}${rs.map(x => { const ex = x === r ? (exampleWord(c, x, w.key) || here) : exampleWord(c, x); return `<span class="cc${x === r ? ' cur' : ''}"><b>${esc(x)}</b>${ex ? esc(ex) : ''}</span>`; }).join('')}</div>`);
     }
   }
   return rows.length ? `<div class="cmp">${rows.join('')}</div>` : '';
@@ -1043,7 +1044,7 @@ function renderTough() {
   $('pTough').innerHTML = `<h2>Tough readings</h2><p class="note">Missed ${TOUGH} or more times. They get short, easy sentences and come back sooner until you've got them right 3 reviews in a row.</p><div class="tough">` +
     ks.map(k => { const [c, r] = k.split('|'), u = S.units[k];
       const others = Object.keys(S.units).filter(x => x[0] === c && x[1] === '|' && x !== k && S.units[x].due !== undefined).map(x => x.slice(2)).slice(0, 4);
-      return `<div class="cr"><span class="ck">${esc(c)}</span><span class="cc cur"><b>${esc(r)}</b>${esc(exampleWord(c, r) || '')}</span>${others.map(x => `<span class="cc"><b>${esc(x)}</b>${esc(exampleWord(c, x) || '')}</span>`).join('')}<span class="tm">${u.lapses} misses${u.run ? ` · ${u.run}/3 right` : ''}</span></div>`; }).join('') + '</div>';
+      return `<div class="cr"><span class="ck">${esc(c)}</span>${meanOf(c) ? `<span class="cm">${esc(meanOf(c))}</span>` : ''}<span class="cc cur"><b>${esc(r)}</b>${esc(exampleWord(c, r) || '')}</span>${others.map(x => `<span class="cc"><b>${esc(x)}</b>${esc(exampleWord(c, x) || '')}</span>`).join('')}<span class="tm">${u.lapses} misses${u.run ? ` · ${u.run}/3 right` : ''}</span></div>`; }).join('') + '</div>';
 }
 let todayOff = 0;
 function renderToday() {
@@ -1582,7 +1583,8 @@ function writeList(s) {
   }
   return out.slice(0, 3);
 }
-let WR = null;
+let WR = null, MEAN = {};   // kanji meanings (KANJIDIC, CC BY-SA 4.0), shown only after a miss
+const meanOf = c => [...c].map(x => MEAN[x]).filter(Boolean).join(' · ');
 function openWriter(s) {
   WR = { s, list: writeList(s), i: 0 };
   const gd = S.opt.wrGuide !== false; $('wrGuide').checked = gd; $('writer').classList.toggle('noguide', !gd);
@@ -1590,7 +1592,7 @@ function openWriter(s) {
 }
 function wrShow() {
   const it = WR.list[WR.i];
-  $('wrHead').innerHTML = `<span class="wk">${esc(it.c)}</span><span class="wr">${esc(it.r)}</span><span class="ww">${esc(it.word)}</span>`;
+  $('wrHead').innerHTML = `<span class="wk">${esc(it.c)}</span><span class="wr">${esc(it.r)}</span><span class="ww">${esc(it.word)}</span>${meanOf(it.c) ? `<div class="wm">${esc(meanOf(it.c))}</div>` : ''}`;
   $('wrStep').textContent = WR.list.length > 1 ? `${WR.i + 1} of ${WR.list.length}` : '';
   $('wrNext').textContent = WR.i < WR.list.length - 1 ? 'Next kanji' : 'Done';
   for (const [id, txt] of [['wrK', it.c], ['wrR', it.r]]) padInit($(id), txt);
@@ -2063,6 +2065,7 @@ async function getJSON(url, onBytes) {
   U = norm(load(UKEY, null));
   let a = 0, b = 0; const pct = () => $('loadPct').textContent = ((a + b) / 1048576).toFixed(1) + ' MB';
   try {
+    fetch('data/meanings.json').then(r => r.json()).then(m => { MEAN = m; }).catch(() => {});
     [W, SENT] = await Promise.all([getJSON('data/words.json', n => { a = n; pct(); }), getJSON('data/sentences.json', n => { b = n; pct(); })]);
   } catch (e) { $('loading').textContent = 'Could not load the word list. Check your connection and reload.'; return; }
   W.forEach((w, i) => { w.k = w.w + '|' + w.r; KI.set(w.k, i); });
