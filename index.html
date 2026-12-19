@@ -443,7 +443,7 @@ function migrateUnits() {
   S.uv = 1; save();
 }
 function pick() {
-  rollDay(); migrateUnits();
+  rollDay(); repairReset(); migrateUnits();
   const t = today(), recentU = new Set((S.lastCards || []).flat()), st0 = strain();
   const due = Object.entries(S.units).filter(([k, u]) => u.due !== undefined && u.due <= t && unitPool(k).length).sort((a, b) => a[1].due - b[1].due).map(([k]) => k);
   let target = due.find(k => !recentU.has(k)), newW = -1;
@@ -1388,7 +1388,7 @@ $('bRestore').onclick = async () => {
 let resetArm = 0;
 $('bReset').onclick = () => {
   if (Date.now() - resetArm > 4000) { resetArm = Date.now(); $('bkMsg').textContent = 'Tap Reset again within 4 seconds to erase all progress.'; return; }
-  S = fresh(); save(); $('bkMsg').textContent = 'Progress reset.'; resetArm = 0;
+  S = { ...fresh(), opt: S.opt, optT: S.optT, resetAt: Date.now() }; save(); syncSoon(); $('bkMsg').textContent = 'Progress reset.'; resetArm = 0;
 };
 
 // ---------- sync through a secret GitHub gist
@@ -1477,11 +1477,28 @@ async function rsUpload() {
 }
 async function fileText(f) { return f.truncated ? (await fetch(f.raw_url)).text() : f.content; }
 const newer = (a, b) => ((a && a.t) || 0) >= ((b && b.t) || 0) ? a : b;
+function dropBefore(cut) {
+  for (const [k, v] of Object.entries(S.words)) if ((v.t || 0) < cut) delete S.words[k];
+  for (const [k, v] of Object.entries(S.units)) if ((v.t || 0) < cut) delete S.units[k];
+}
+// one-off repair: a reset made before resets synced got undone by the next sync. The study log restarted at the
+// reset, so its first entry marks when it happened; drop what came back from before then.
+function repairReset() {
+  if (S.fixReset1) return; S.fixReset1 = 1;
+  const first = (S.log || [])[0];
+  if (!S.resetAt && first && S.log.length < 2000 && Date.now() - first[0] < 3 * 864e5 && Object.values(S.units).some(u => (u.t || 0) < first[0] - 1000)) {
+    S.resetAt = first[0] - 1000; dropBefore(S.resetAt);
+  }
+  save();
+}
 function mergeState(R) {
   // keep, word by word and reading by reading, whichever device touched it last
   const rS = R.S || {}, rU = R.U || {};
-  for (const [k, v] of Object.entries(rS.words || {})) S.words[k] = S.words[k] ? newer(S.words[k], v) : v;
-  for (const [k, v] of Object.entries(rS.units || {})) S.units[k] = S.units[k] ? newer(S.units[k], v) : v;
+  // a reset on any device wins over everything practised before it, on every device
+  const cut = Math.max(S.resetAt || 0, rS.resetAt || 0);
+  if (cut > (S.resetAt || 0)) { S.resetAt = cut; dropBefore(cut); }
+  for (const [k, v] of Object.entries(rS.words || {})) if ((v.t || 0) >= cut) S.words[k] = S.words[k] ? newer(S.words[k], v) : v;
+  for (const [k, v] of Object.entries(rS.units || {})) if ((v.t || 0) >= cut) S.units[k] = S.units[k] ? newer(S.units[k], v) : v;
   if ((rS.optT || 0) > (S.optT || 0)) { S.opt = rS.opt; S.optT = rS.optT; }
   U.cards = { ...(rU.cards || {}), ...U.cards };
   for (const [k, l] of Object.entries(rU.sent || {})) {
