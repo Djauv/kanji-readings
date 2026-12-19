@@ -83,6 +83,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 </style>
 <div id="loading">読み込み中… <span id="loadPct"></span></div>
 
+<select id="modeSel" aria-label="Which study" hidden></select>
 <section id="v-study" hidden>
   <div class="panel" id="panel" hidden><canvas id="panelC"></canvas></div>
   <div class="sent" id="sent"></div>
@@ -98,6 +99,21 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 </section>
 
 <style>
+#modeSel{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;z-index:19;height:48px;max-width:calc(100vw - 88px);padding:0 30px 0 14px;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-family:inherit;font-size:16px;font-weight:600;text-overflow:ellipsis}
+.w.nm{text-decoration:underline 3px #e8b400;text-underline-offset:.22em;text-decoration-skip-ink:none}
+.sent .w.nm rt{font-size:.42em;visibility:visible;color:var(--soft)}
+.sent .w.nm{background:none!important;box-shadow:none!important}
+.sent,#rText,#mText{-webkit-touch-callout:none}
+#toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:88vw;opacity:0;pointer-events:none;transition:.2s;z-index:50}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+.studies{display:grid;gap:10px;margin-bottom:22px}
+.study{background:var(--panel);border-radius:14px;padding:12px 14px}
+.study .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.study .nm2{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.study .pc{font:700 22px/1 inherit;font-variant-numeric:tabular-nums}
+.study .track{height:10px;border-radius:5px;background:var(--line);margin:8px 0 6px;overflow:hidden}
+.study .track i{display:block;height:100%;background:var(--new);border-radius:5px}
+.study .sub{font-size:13px;color:var(--soft)}
 .figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:20px}
 .fig{background:var(--panel);border-radius:14px;padding:12px}
 .fig strong{display:block;font-size:30px;line-height:1.1}
@@ -121,6 +137,9 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     <div class="fig"><strong id="pKanji">0</strong><span>kanji met</span></div>
     <div class="fig"><strong id="pReads">0</strong><span>readings met</span></div>
   </div>
+  <h2>Your studies</h2>
+  <p class="note">The bar is how much of the text uses readings you've learned (past their first review). Names aren't counted.</p>
+  <div class="studies" id="pStudies"></div>
   <div id="pLearn"></div>
   <h2>Kanji and the readings you've met</h2>
   <p class="note">Each chip is one reading. Tap a kanji to see the words you've practised it in.</p>
@@ -236,7 +255,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
   <div class="set"><label for="oSkip">Skip the most common words</label><p class="note">If the first few hundred words are easy for you, start new words further down the frequency list.</p><div class="row"><input type="number" id="oSkip" min="0" max="2900" step="50" inputmode="numeric" style="width:110px"><span class="note" id="oSkipW"></span></div></div>
   <div class="set"><label class="chk"><input type="checkbox" id="oType"><span>Type readings<small>Type the reading of each kanji word instead of just tapping the ones you can't read. Only typed readings earn kanji for the Game.</small></span></label></div>
   <div class="set"><label>Sentence sources</label>
-    <p class="note">Where Study takes its sentences from.</p>
+    <p class="note">Where General and Mixed study take their sentences from. A book's own study always uses that book. Long-press a word anywhere to mark it as a name, or to take the mark off.</p>
     <div id="srcList"></div>
     <p class="srctot" id="srcTotal"></p>
   </div>
@@ -305,7 +324,7 @@ function sentencesFor(i) {
   const w = W[i], out = [];
   if (srcOn('tatoeba')) for (const e of (w.x || [])) out.push('T' + e[0]);
   (U.sent[w.k] || []).forEach((s, n) => { if (userSentOn(s)) out.push(typeof s === 'number' ? 'T' + s : 'U' + n + '|' + w.k); });
-  for (const b of (BIDX.byKey.get(w.k) || [])) out.push(b);
+  for (const b of (BIDX.byKey.get(w.k) || [])) if (bOn(b)) out.push(b);
   return [...new Set(out)];
 }
 // ---------- sentences straight from your books and texts
@@ -333,7 +352,7 @@ function textSentences(tokens, idBase, src, limit) {
         else if (!depth && ENDS.includes(c) && !ENDS.includes(tk[j + 1] || '')) flush();
       }
     } else {
-      cur.w.push({ o: cur.t.length, l: tk.t.length, segs: tk.s.map(([x, r]) => [x, r || null]), u: tk.u, key: tk.k || (tk.t + '|' + tk.r) });
+      cur.w.push({ o: cur.t.length, l: tk.t.length, segs: tk.s.map(([x, r]) => [x, r || null]), u: tk.u, key: tk.k || (tk.t + '|' + tk.r), nm: tk.n ? 1 : 0 });
       cur.t += tk.t;
     }
   }
@@ -351,9 +370,9 @@ async function buildBookIndex() {
   };
   const readOnly = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
   for (const meta of U.books) {
-    if (!srcOn('book:' + meta.id)) continue;
     let b = null; try { b = await getBook(meta.id); } catch (e) {}
     if (!b) continue;
+    countSrc('book:' + meta.id, b.chapters.reduce((a, c) => a + c.tokens.length, 0), f => { for (const ch of b.chapters) for (const tk of ch.tokens) f(tk); });
     const prog = U.bookProg[meta.id] || {};
     for (const ch of b.chapters) {
       const limit = readOnly('book:' + meta.id) ? ((prog[ch.id] || {}).done || 0) : Infinity;
@@ -362,9 +381,9 @@ async function buildBookIndex() {
     }
   }
   for (const m of (U.manga || [])) {
-    if (!srcOn('manga:' + m.id)) continue;
     let v = null; try { v = await mGet('vols', m.id); } catch (e) {}
     if (!v) continue;
+    countSrc('manga:' + m.id, v.pages.length, f => { for (const pg of v.pages) for (const b of pg.blocks) for (const tk of b.tokens) f(typeof tk === 'string' ? tk : expandTok({ ...tk })); });
     const limit = readOnly('manga:' + m.id) ? (((U.mangaProg || {})[m.id] || {}).done || 0) : v.pages.length;
     v.pages.slice(0, limit).forEach((pg, pi) => pg.blocks.forEach((b, bi) => { const st = bubbleSent(b.tokens); if (st.t.length >= 2 && st.w.length) add({ id: 'M' + m.id + '/' + pi + '#' + bi, ...st, src: 'manga:' + m.id, mg: { vid: m.id, pi, bi, img: pg.img, box: b.box, W: pg.w, H: pg.h } }); }));
   }
@@ -374,7 +393,8 @@ async function buildBookIndex() {
     if (!limit) continue;
     textSentences(t.tokens, 'X' + t.id + '#', 'text:' + t.id, limit).forEach(add);
   }
-  BIDX = idx;
+  for (const k of [...BCNT.keys()]) if (!U.books.some(b => 'book:' + b.id === k) && !(U.manga || []).some(m => 'manga:' + m.id === k)) BCNT.delete(k);
+  BIDX = idx; ORD = null; renderModes();
 }
 let UIDX = null;
 function unitIndex() {
@@ -389,7 +409,7 @@ function candidates(i) {
   const out = new Set(sentencesFor(i)), idx = unitIndex(), tat = srcOn('tatoeba');
   for (const u of W[i].u) {
     if (tat) for (const sid of (idx.get(ukey(u)) || [])) out.add('T' + sid);
-    for (const id of (BIDX.byUnit.get(ukey(u)) || [])) out.add(id);
+    for (const id of (BIDX.byUnit.get(ukey(u)) || [])) if (bOn(id)) out.add(id);
   }
   return [...out];
 }
@@ -413,20 +433,103 @@ function strain() {
 // ---------- readings are what's scheduled: each kanji reading (彼|かれ) has its own interval and due date
 const HASK = /[一-鿿々〆]/;
 const sched = k => { const u = S.units[k]; return u && u.due !== undefined ? u : null; };
-function unitPool(k) {
-  const out = [], idx = unitIndex();
-  if (srcOn('tatoeba')) for (const sid of (idx.get(k) || [])) out.push('T' + sid);
-  for (const id of (BIDX.byUnit.get(k) || [])) out.push(id);
+function unitPool(k, mode) {
+  mode = mode || curMode();
+  const out = [];
+  if (mode !== 'gen' && mode !== 'mix') {   // a book's own study: only that book's sentences
+    for (const id of (BIDX.byUnit.get(k) || [])) { const s = BIDX.sent.get(id); if (s && s.src === mode && !nameIn(s, k)) out.push(id); }
+    return out;
+  }
+  if (srcOn('tatoeba')) for (const sid of (unitIndex().get(k) || [])) out.push('T' + sid);
+  for (const id of (BIDX.byUnit.get(k) || [])) if (bOn(id)) out.push(id);
   return out;
 }
-function nextNewUnit() {
-  for (let i = S.opt.skip; i < W.length; i++) {
-    if (W[i].mine || !sentencesFor(i).length) continue;
-    const bad = new Set(S.badU || []);
-    const u = W[i].u.find(u => HASK.test(u[0]) && !sched(ukey(u)) && !bad.has(ukey(u)) && unitPool(ukey(u)).length);
-    if (u) return { i, k: ukey(u) };
+const bOn = id => { const s = BIDX.sent.get(id); return !s || srcOn(s.src); };
+function nextNewUnit(mode) {
+  mode = mode || curMode();
+  const bad = new Set(S.badU || []);
+  if (mode === 'gen') {
+    for (let i = S.opt.skip; i < W.length; i++) {
+      if (W[i].mine || !sentencesFor(i).length) continue;
+      const u = W[i].u.find(u => HASK.test(u[0]) && !sched(ukey(u)) && !bad.has(ukey(u)) && unitPool(ukey(u), mode).length);
+      if (u) return { i, k: ukey(u), pos: i };
+    }
+    return null;
   }
+  const o = orders()[mode]; if (!o) return null;
+  for (let p = 0; p < o.list.length; p++) { const k = o.list[p]; if (!sched(k) && !bad.has(k) && unitPool(k, mode).length) return { i: -1, k, pos: p }; }
   return null;
+}
+
+// ---------- study modes: General (the general frequency order), Mixed (general + your books), and one per book or manga
+// Each reading has one schedule, but a study only reviews the readings it has reached in its own order
+// (plus the ones it introduced), so hard readings from a book don't pile up in General.
+let ORD = null, BCNT = new Map(), GCNT = null, FR = null;
+function countSrc(src, sig, each) {
+  const old = BCNT.get(src), nk = namesKey();
+  if (old && old.sig === sig && old.nk === nk) return;
+  const cnt = new Map(); let total = 0;
+  each(tk => { if (typeof tk === 'string' || isNameTok(tk)) return;
+    for (const u of (tk.u || [])) if (HASK.test(u[0]) && tk.t.includes(u[0])) { const k = ukey(u); cnt.set(k, (cnt.get(k) || 0) + 1); total++; } });
+  BCNT.set(src, { sig, nk, cnt, total });
+}
+function genCount() {
+  // the general corpus for the coverage bar: every reading written in kanji in the Tatoeba sentences
+  if (GCNT) return GCNT;
+  const cnt = new Map(); let total = 0;
+  SENT.forEach(([t, ws]) => { for (const w of ws) for (const u of w[3]) if (HASK.test(u[0]) && t.includes(u[0])) { const k = u[0] + '|' + u[1]; cnt.set(k, (cnt.get(k) || 0) + 1); total++; } });
+  return GCNT = { cnt, total };
+}
+function modeList() {
+  const out = [{ id: 'gen', name: 'General' }];
+  const bk = U.books.filter(b => BCNT.has('book:' + b.id)).map(b => ({ id: 'book:' + b.id, name: b.title }))
+    .concat((U.manga || []).filter(m => BCNT.has('manga:' + m.id)).map(m => ({ id: 'manga:' + m.id, name: m.title })));
+  if (bk.length) out.push({ id: 'mix', name: 'Mixed' }, ...bk);
+  return out;
+}
+const curMode = () => { const m = S.opt.mode || 'gen'; return m === 'gen' || m === 'mix' && BCNT.size || BCNT.has(m) ? m : 'gen'; };
+function orders() {
+  if (ORD) return ORD;
+  ORD = {};
+  const gp = new Map();
+  W.forEach((w, i) => { for (const u of w.u) { const k = ukey(u); if (!gp.has(k)) gp.set(k, i); } });
+  ORD.gen = { pos: gp };
+  const books = [...BCNT.entries()];
+  for (const [src, b] of books) {
+    const list = [...b.cnt.keys()].sort((x, y) => b.cnt.get(y) - b.cnt.get(x) || (gp.get(x) ?? 1e9) - (gp.get(y) ?? 1e9));
+    ORD[src] = { list, pos: new Map(list.map((k, i) => [k, i])) };
+  }
+  if (books.length) {
+    // half general (by rank), half your books, each book weighted the same
+    const sc = new Map(); let h = 0;
+    for (const i of gp.values()) h += 1 / (i + 10);
+    for (const [k, i] of gp) sc.set(k, .5 / h / (i + 10));
+    for (const [, b] of books) for (const [k, c] of b.cnt) sc.set(k, (sc.get(k) || 0) + .5 / books.length * c / b.total);
+    const list = [...sc.keys()].sort((x, y) => sc.get(y) - sc.get(x));
+    ORD.mix = { list, pos: new Map(list.map((k, i) => [k, i])) };
+  }
+  return ORD;
+}
+function frontier(mode) { const nu = nextNewUnit(mode); return nu ? nu.pos : Infinity; }
+function inRange(mode, k, fr) {
+  const u = S.units[k]; if (!u) return false;
+  if (u.m === mode || !u.m && mode === 'gen') return true;
+  const p = (orders()[mode] || {}).pos; const i = p && p.get(k);
+  return i !== undefined && i < fr;
+}
+const dueHere = (k, t) => { const us = sched(k); return !!us && us.due <= t && (!FR || inRange(FR.mode, k, FR.fr)); };
+// ---------- names: underlined in yellow and never asked
+let NMS = null;
+const namesKey = () => JSON.stringify(S.opt.names || {});
+function nameMap() { return NMS || (NMS = new Map(Object.entries(S.opt.names || {}))); }
+const isNameTok = tk => { const f = nameMap().get(tk.t); return f !== undefined ? !!f : !!tk.n; };
+const isNameW = (s, w) => { const f = nameMap().get(s.t.slice(w.o, w.o + w.l)); return f !== undefined ? !!f : !!w.nm; };
+const nameIn = (s, k) => !s.w.some(w => !isNameW(s, w) && (w.u || []).some(u => ukey(u) === k));
+function toggleName(surf, auto) {
+  const m = { ...(S.opt.names || {}) }, now = m[surf] !== undefined ? !!m[surf] : !!auto;
+  if (!now === !!auto) delete m[surf]; else m[surf] = now ? 0 : 1;
+  S.opt.names = m; S.optT = Date.now(); NMS = null; ORD = null; BCNT.clear(); save(); syncSoon();
+  return !now;
 }
 function migrateUnits() {
   // first run with reading schedules: take each reading's schedule from the words that use it
@@ -444,29 +547,30 @@ function migrateUnits() {
 }
 function pick() {
   rollDay(); repairReset(); migrateUnits();
-  const t = today(), recentU = new Set((S.lastCards || []).flat()), st0 = strain();
-  const due = Object.entries(S.units).filter(([k, u]) => u.due !== undefined && u.due <= t && unitPool(k).length).sort((a, b) => a[1].due - b[1].due).map(([k]) => k);
+  const t = today(), recentU = new Set((S.lastCards || []).flat()), st0 = strain(), mode = curMode();
+  const nu0 = nextNewUnit(mode); FR = { mode, fr: nu0 ? nu0.pos : Infinity };
+  const due = Object.entries(S.units).filter(([k, u]) => u.due !== undefined && u.due <= t && inRange(mode, k, FR.fr) && unitPool(k, mode).length).sort((a, b) => a[1].due - b[1].due).map(([k]) => k);
   let target = due.find(k => !recentU.has(k)), newW = -1;
   // only bring in a new reading when reviews are going well; otherwise go back to a due one, even a recent one
   if (target === undefined) {
-    const nu = st0.newOk || !due.length ? nextNewUnit() : null;
+    const nu = st0.newOk || !due.length ? nu0 : null;
     if (nu) { target = nu.k; newW = nu.i; } else target = due[0];
   }
   if (target === undefined) return null;
   const recent = new Set(S.recent || []);
-  let pool = newW >= 0 ? [...new Set([...sentencesFor(newW), ...unitPool(target)])] : unitPool(target);
+  let pool = newW >= 0 ? [...new Set([...sentencesFor(newW), ...unitPool(target, mode)])] : unitPool(target, mode);
   if (pool.length > 400) pool = pool.sort(() => Math.random() - .5).slice(0, 400);
   let best = null, bestScore = -1e9;
   for (const id of pool) {
     const s = getSent(id); if (!s) continue;
     let score = Math.random() * 3 - (recent.has(id) ? 50 : 0);
     // the reading has to be there, written in kanji (not ある for 有る)
-    if (!s.w.some(w => (w.u || []).some(u => ukey(u) === target && s.t.slice(w.o, w.o + w.l).includes(u[0])))) score -= 200;
+    if (!s.w.some(w => !isNameW(s, w) && (w.u || []).some(u => ukey(u) === target && s.t.slice(w.o, w.o + w.l).includes(u[0])))) score -= 200;
     if (newW >= 0 && !s.w.some(w => w.key === W[newW].k)) score -= 20;
     for (const w of s.w) for (const u of (w.u || [])) {
-      const k = ukey(u); if (k === target) continue;
+      const k = ukey(u); if (k === target || isNameW(s, w)) continue;
       const us = sched(k);
-      if (us) score += us.due <= t ? 2 : 0;
+      if (us) score += dueHere(k, t) ? 2 : 0;
       else score -= st0.hard ? 6 : .5;                     // a reading you haven't learned yet
     }
     score -= s.t.length * .03;
@@ -485,6 +589,8 @@ function show() {
   $('doneMsg').textContent = !anyOn ? 'No sentence sources are turned on. Pick some in Settings › Sentence sources.'
     : !srcOn('tatoeba') ? (BIDX.sent.size ? 'Nothing is due from the parts of your books you\'ve read. Read further, or turn on more sources in Settings › Sentence sources.' : 'Your books have no read parts yet. Read and bookmark a chapter, or allow unread parts in Settings › Sentence sources.')
     : 'You\'ve been through every word in the deck. Reviews come back as they fall due.';
+  const md = curMode();
+  if (!cur && md !== 'gen' && md !== 'mix') $('doneMsg').textContent = `Nothing is due in ${(modeList().find(x => x.id === md) || {}).name || 'this book'} and no new readings are left${(S.opt.ro || {})[md] === false ? '' : ' in the parts you\'ve read. Read further, or let it use the whole book in Settings › Sentence sources'}.`;
   if (!cur) return;
   cur.missed = new Set(); cur.checked = false;
   prepAsk(cur);
@@ -511,6 +617,7 @@ function renderSent() {
     if (k0 > 0) { const pre = segs.slice(0, k0).map(([x]) => x).join(''); if (/^[にをでとがはへのもや]+$/.test(pre)) { lead = pre; segs = segs.slice(k0); rest = rest.slice(pre.length); } }
     for (const [x, r] of segs) { ruby += r ? `<ruby>${esc(x)}<rt>${esc(r)}</rt></ruby>` : esc(x); rest = rest.slice(x.length); }
     const typing = s.ask && !s.checked, f = s.first ? s.first[n] : n;
+    if (isNameW(s, w)) { html += esc(lead) + `<span class="w nm" data-n="${n}">${ruby}${esc(rest)}</span>`; p = w.o + w.l; return; }
     html += esc(lead) + `<span class="w${isNew ? ' n' : ''}${s.missed.has(n) ? ' x' : ''}${typing && s.ok.has(f) ? ' ok' : ''}${typing && s.ask[s.qi] === n ? ' q' : ''}" data-n="${n}">${ruby}${esc(rest)}</span>`;
     p = w.o + w.l;
   });
@@ -537,7 +644,7 @@ function renderSent() {
     : 'Tap any word you can\'t read.' + (anyNew ? ' <b>Green</b> = a reading you haven\'t met yet.' : '');
 }
 // ---------- typing readings
-function askable(w, s, t) { return w.u.some(u => { const k = ukey(u), us = sched(k); return k === s.target || (us && us.due <= t); }); }
+function askable(w, s, t) { return !isNameW(s, w) && w.u.some(u => { const k = ukey(u); return k === s.target || dueHere(k, t); }); }
 function prepAsk(s) {
   s.ok = new Set(); s.qi = 0; s.last = ''; s.ask = null; s.first = null;
   // learning log: what each word looked like before this sentence
@@ -709,7 +816,7 @@ function unitResults(s, n) {
 }
 function schedUnit(k, ok, t) {
   const us = S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: t });
-  if (us.due === undefined) Object.assign(us, ok ? { ivl: 2, ease: 2.5, reps: 1, lapses: 0, due: t + 2 } : { ivl: 0, ease: 2.5, reps: 0, lapses: 1, due: t });
+  if (us.due === undefined) Object.assign(us, ok ? { ivl: 2, ease: 2.5, reps: 1, lapses: 0, due: t + 2 } : { ivl: 0, ease: 2.5, reps: 0, lapses: 1, due: t }, { m: curMode() });
   else if (!ok) { us.lapses++; us.ease = Math.max(1.3, us.ease - .2); us.ivl = 0; us.due = t; }
   else if (us.due <= t) { us.ivl = us.ivl === 0 ? 1 : Math.max(us.ivl + 1, Math.round(us.ivl * us.ease * (0.9 + Math.random() * 0.2))); us.ease = Math.min(3, us.ease + .05); us.reps++; us.due = t + us.ivl; }
   us.t = Date.now();
@@ -777,7 +884,22 @@ function speak() {
 }
 
 // ---------- progress
+function renderStudies() {
+  const t = today(), known = k => { const u = sched(k); return !!u && u.ivl >= 1; };
+  const cov = c => { if (!c || !c.total) return 0; let n = 0; for (const [k, v] of c.cnt) if (known(k)) n += v; return n / c.total; };
+  const g = cov(genCount()), bk = [...BCNT.values()].map(cov);
+  const rows = modeList().map(m => {
+    const pc = m.id === 'gen' ? g : m.id === 'mix' ? .5 * g + .5 * bk.reduce((a, b) => a + b, 0) / (bk.length || 1) : cov(BCNT.get(m.id));
+    const fr = frontier(m.id); let learned = 0, due = 0;
+    for (const [k, u] of Object.entries(S.units)) if (u.due !== undefined && inRange(m.id, k, fr)) { learned++; if (u.due <= t && unitPool(k, m.id).length) due++; }
+    return `<div class="study"><div class="top"><span class="nm2">${esc(m.name)}</span><span class="pc">${Math.round(pc * 100)}%</span></div>
+      <div class="track"><i style="width:${(pc * 100).toFixed(1)}%"></i></div>
+      <div class="sub">${learned} reading${learned === 1 ? '' : 's'} learned · ${due} due today</div></div>`;
+  });
+  $('pStudies').innerHTML = rows.join('');
+}
 function renderProgress() {
+  renderStudies(); if (!BCNT.size && (U.books.length || (U.manga || []).length)) buildBookIndex().then(renderStudies).catch(() => {});
   const byK = {};
   for (const [k, us] of Object.entries(S.units)) { const [c, r] = k.split('|'); (byK[c] = byK[c] || []).push([r, us]); }
   $('pWords').textContent = Object.keys(S.words).filter(k => KI.has(k)).length;
@@ -938,7 +1060,7 @@ function renderReader() {
     const flag = RT.bm === i ? '<span class="flag"></span>' : '', cls = i < done ? ' done' : '';
     if (typeof t === 'string') return `${flag}<span class="p${cls}" data-i="${i}">${esc(t)}</span>`;
     const ruby = t.s.map(([x, rt]) => rt ? `<ruby>${esc(x)}<rt>${esc(rt)}</rt></ruby>` : esc(x)).join('');
-    return `${flag}<span class="w${tapped.has(i) ? ' x' : ''}${cls}" data-i="${i}">${ruby}</span>`;
+    return `${flag}<span class="w${tapped.has(i) ? ' x' : ''}${isNameTok(t) ? ' nm' : ''}${cls}" data-i="${i}">${ruby}</span>`;
   }).join('');
   $('rApply').hidden = !(RT.bm != null && RT.bm > done);
   $('rUndo').hidden = !rSnap;
@@ -965,7 +1087,7 @@ function sentenceAround(i) {
     if (typeof t === 'string' || off[j] < st || off[j] + t.t.length > en) return;
     let covered = 0; const segs = [];
     for (const [x, r] of t.s) { segs.push([x, r || null]); covered += x.length; }
-    w.push({ o: off[j] - st, l: t.t.length, segs, u: t.u, key: t.k || (t.t + '|' + t.r) });
+    w.push({ o: off[j] - st, l: t.t.length, segs, u: t.u, key: t.k || (t.t + '|' + t.r), nm: t.n ? 1 : 0 });
   });
   return { t: s.slice(st, en).trim(), w, src: RT.book ? 'book:' + RT.book : 'text:' + RT.id };
 }
@@ -1002,9 +1124,9 @@ function readerApply() {
   const credited = new Set(), cards = new Set(); let words = 0;
   for (let i = start; i < end; i++) {
     const t = RT.tokens[i];
-    if (typeof t === 'string' || tp.has(i)) continue;
+    if (typeof t === 'string' || tp.has(i) || isNameTok(t)) continue;
     words++;
-    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); readCredit(k, day); } }
+    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); readCredit(k, day, RT.book ? 'book:' + RT.book : 'gen'); } }
     if (!t.k) t.k = t.t + '|' + t.r;
     if (t.k && KI.has(t.k) && !cards.has(t.k)) {
       cards.add(t.k);
@@ -1019,9 +1141,9 @@ function readerApply() {
 }
 
 // ---------- reading what you read counts for the reading schedules too
-function readCredit(k, day) {
+function readCredit(k, day, src) {
   const us = sched(k);
-  if (!us) Object.assign(S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: day }), { ivl: 3, ease: 2.5, reps: 1, lapses: 0, due: day + 3, t: Date.now() });
+  if (!us) Object.assign(S.units[k] || (S.units[k] = { s: .5, r: 0, w: 0, first: day }), { ivl: 3, ease: 2.5, reps: 1, lapses: 0, due: day + 3, t: Date.now(), m: src });
   else if (us.due <= day) schedUnit(k, true, day);
 }
 
@@ -1049,7 +1171,7 @@ function bubbleSent(tokens) {
   for (const tk0 of tokens) {
     const tk = expandTok(typeof tk0 === 'string' ? tk0 : { ...tk0 });
     if (typeof tk === 'string') { t += tk; continue; }
-    w.push({ o: t.length, l: tk.t.length, segs: tk.s.map(([x, r]) => [x, r || null]), u: tk.u, key: tk.k || (tk.t + '|' + tk.r) }); t += tk.t;
+    w.push({ o: t.length, l: tk.t.length, segs: tk.s.map(([x, r]) => [x, r || null]), u: tk.u, key: tk.k || (tk.t + '|' + tk.r), nm: tk.n ? 1 : 0 }); t += tk.t;
   }
   const lead = t.length - t.trimStart().length;
   return { t: t.trim(), w: w.map(x => ({ ...x, o: x.o - lead })) };
@@ -1101,7 +1223,7 @@ async function mRender() {
     const toks = pg.blocks[MV.sel].tokens, tp = p.tapped || {};
     $('mText').innerHTML = toks.map((t0, i) => { if (typeof t0 === 'string') return esc(t0); const t = expandTok({ ...t0 });
       const ruby = t.s.map(([x, rt]) => rt ? `<ruby>${esc(x)}<rt>${esc(rt)}</rt></ruby>` : esc(x)).join('');
-      return `<span class="w${tp[p.page + '/' + MV.sel + '/' + i] ? ' x' : ''}" data-i="${i}">${ruby}</span>`; }).join('');
+      return `<span class="w${tp[p.page + '/' + MV.sel + '/' + i] ? ' x' : ''}${isNameTok(t) ? ' nm' : ''}" data-i="${i}">${ruby}</span>`; }).join('');
   }
   $('mRead').textContent = p.page + 1 > p.done ? 'Mark read to here' : 'Read ✓';
   $('mRead').disabled = p.page + 1 <= p.done;
@@ -1126,8 +1248,8 @@ $('mRead').onclick = () => {
   const { p, v } = MV, day = today(), tp = p.tapped || {}, credited = new Set(); let words = 0;
   for (let pi = p.done; pi <= p.page; pi++) v.pages[pi].blocks.forEach((b, bi) => b.tokens.forEach((t0, i) => {
     if (typeof t0 === 'string' || tp[pi + '/' + bi + '/' + i]) return;
-    const t = expandTok({ ...t0 }); words++;
-    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); readCredit(k, day); } }
+    const t = expandTok({ ...t0 }); if (isNameTok(t)) return; words++;
+    for (const u of t.u) { const k = ukey(u); if (!credited.has(k)) { credited.add(k); unitHit(u, true); readCredit(k, day, 'manga:' + v.id); } }
   }));
   p.done = p.page + 1; save(); saveU(); mRender(); BIDX.sent.size && buildBookIndex().catch(() => {});
   $('mHint').textContent = `Counted ${words} words as read. These pages' speech bubbles can now come up in Study.`;
@@ -1191,6 +1313,7 @@ function go(v) {
   $('menu').hidden = true;
   document.querySelectorAll('#menu nav [data-v]').forEach(b => b.setAttribute('aria-current', b.dataset.v === v));
   for (const x of ['study', 'read', 'progress', 'game', 'settings']) $('v-' + x).hidden = x !== v;
+  renderModes();
   if (v === 'study') { cur = null; buildBookIndex().catch(() => {}).then(show); }
   if (v === 'progress') { renderProgress(); renderLearn(); }
   if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
@@ -1205,7 +1328,7 @@ function renderSrc() {
     .concat((U.manga || []).map(m => ['manga:' + m.id, m.title, 'Manga · ' + m.pages + ' pages']));
   const ro = id => { const v = (S.opt.ro || {})[id]; return v === undefined ? true : v; };
   $('srcList').innerHTML = rows.map(([id, name, sub]) => `<label class="chk"><input type="checkbox" data-src="${esc(id)}"${srcOn(id) ? ' checked' : ''}><span>${esc(name)}<small>${esc(sub)}</small><small class="cnt" data-cnt="${esc(id)}">Counting sentences…</small></span></label>` +
-    (id === 'tatoeba' ? '' : `<label class="chk sub"${srcOn(id) ? '' : ' hidden'}><input type="checkbox" data-ro="${esc(id)}"${ro(id) ? ' checked' : ''}><span>Only parts I've already read<small>Avoids spoilers. Turn off to use the whole thing.</small></span></label>`)).join('');
+    (id === 'tatoeba' ? '' : `<label class="chk sub"><input type="checkbox" data-ro="${esc(id)}"${ro(id) ? ' checked' : ''}><span>Only parts I've already read<small>Avoids spoilers. Turn off to use the whole thing.</small></span></label>`)).join('');
   countSources(ro).catch(e => { $('srcTotal').textContent = 'Counting failed: ' + e.message; });
 }
 async function countSources(ro) {
@@ -1273,6 +1396,45 @@ $('sent').onclick = e => {
 };
 $('bGo').onclick = () => { if (!cur) return; if (cur.ask && !cur.checked) { answer(false); return; } if (!cur.checked) { cur.checked = true; renderSent(); } else finish(); };
 $('bSpeak').onclick = speak;
+// ---------- long-press a word to mark it as a name (or take the mark off)
+function toast(msg) {
+  let el = $('toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.append(el); }
+  el.textContent = msg; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200);
+}
+let lpFired = false;
+function longPress(box, getTok, after) {
+  let tm = null, x0 = 0, y0 = 0;
+  const stop = () => clearTimeout(tm);
+  box.addEventListener('pointerdown', e => {
+    const w = e.target.closest('.w'); if (!w) return;
+    lpFired = false; x0 = e.clientX; y0 = e.clientY; stop();
+    tm = setTimeout(() => {
+      const tk = getTok(w); if (!tk || !HASK.test(tk.t)) return;
+      lpFired = true; const on = toggleName(tk.t, tk.n);
+      try { navigator.vibrate && navigator.vibrate(15); } catch (e) {}
+      toast(on ? `${tk.t} is marked as a name: underlined, never asked.` : `${tk.t} is no longer marked as a name.`);
+      after();
+    }, 550);
+  });
+  box.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 12) stop(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(ev, stop);
+  box.addEventListener('click', e => { if (lpFired) { lpFired = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  box.addEventListener('contextmenu', e => { if (e.target.closest('.w')) e.preventDefault(); });
+}
+longPress($('sent'), el => { if (!cur) return null; const w = cur.w[+el.dataset.n]; return w && { t: cur.t.slice(w.o, w.o + w.l), n: w.nm }; }, () => {
+  if (!cur) return;
+  if (!cur.checked) { cur.missed = new Set(); prepAsk(cur); if (S.opt.type && !cur.ask) { show(); return; } }
+  renderSent();
+});
+longPress($('rText'), el => RT && RT.tokens[+el.dataset.i], () => renderReader());
+longPress($('mText'), el => { if (!MV) return null; const t0 = MV.v.pages[MV.p.page].blocks[MV.sel].tokens[+el.dataset.i]; return t0 && typeof t0 === 'object' ? t0 : null; }, () => mRender());
+// ---------- which study: General, Mixed or one book
+function renderModes() {
+  const sel = $('modeSel'), ms = modeList(), m = curMode();
+  sel.innerHTML = ms.map(x => `<option value="${esc(x.id)}"${x.id === m ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  sel.hidden = ms.length < 2 || $('v-study').hidden;
+}
+$('modeSel').onchange = e => { S.opt.mode = e.target.value; S.optT = Date.now(); save(); cur = null; prev = null; show(); };
 // ---------- on-screen kana pad (touch screens), so the phone keyboard can't suggest answers
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 if (TOUCH) { const a = $('ans'); a.readOnly = true; a.setAttribute('inputmode', 'none'); a.placeholder = 'Tap the kana below'; }
@@ -1499,7 +1661,7 @@ function mergeState(R) {
   if (cut > (S.resetAt || 0)) { S.resetAt = cut; dropBefore(cut); }
   for (const [k, v] of Object.entries(rS.words || {})) if ((v.t || 0) >= cut) S.words[k] = S.words[k] ? newer(S.words[k], v) : v;
   for (const [k, v] of Object.entries(rS.units || {})) if ((v.t || 0) >= cut) S.units[k] = S.units[k] ? newer(S.units[k], v) : v;
-  if ((rS.optT || 0) > (S.optT || 0)) { S.opt = rS.opt; S.optT = rS.optT; }
+  if ((rS.optT || 0) > (S.optT || 0)) { S.opt = rS.opt; S.optT = rS.optT; if (JSON.stringify(rS.opt.names || {}) !== JSON.stringify(NMS ? Object.fromEntries(NMS) : {})) { NMS = null; ORD = null; BCNT.clear(); } }
   U.cards = { ...(rU.cards || {}), ...U.cards };
   for (const [k, l] of Object.entries(rU.sent || {})) {
     const mine = U.sent[k] = U.sent[k] || [], seen = new Set(mine.map(x => JSON.stringify(x)));
@@ -1579,16 +1741,21 @@ async function syncNow(first) {
     // books and manga that Claude put straight into the repo show up in the library
     if (repo) {
       const ls = async dir => { const r = await rs(`/repos/${RS.repo}/contents/${dir}?ref=${RS.branch}`); return r.ok ? r.json() : []; };
+      SY.rsha = SY.rsha || {};
       for (const f of await ls('books').catch(() => [])) {
-        const id = f.name.replace(/\.json$/, ''); if (f.type !== 'file' || U.books.some(b => b.id === id)) continue;
+        const id = f.name.replace(/\.json$/, ''), known = U.books.find(b => b.id === id);
+        // new books, and books Claude changed in the repo (say, names marked), come down again
+        if (f.type !== 'file' || known && (!f.sha || SY.rsha['b:' + id] === f.sha)) continue;
         const txt = await rsGet('books/' + f.name).catch(() => null); if (!txt) continue;
         const book = JSON.parse(txt); for (const c of book.chapters) c.tokens = c.tokens.map(expandTok);
-        await putBook(book); U.books.push({ id: book.id, title: book.title, chapters: book.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })) });
-        (SY.rup = SY.rup || {})['b:' + book.id] = bookSig(book);
+        await putBook(book); const meta = { id: book.id, title: book.title, chapters: book.chapters.map(c => ({ id: c.id, title: c.title, len: c.tokens.length })) };
+        if (known) Object.assign(known, meta); else U.books.push(meta);
+        (SY.rup = SY.rup || {})['b:' + book.id] = bookSig(book); SY.rsha['b:' + id] = f.sha; BCNT.delete('book:' + id);
       }
       U.manga = U.manga || []; U.mangaProg = U.mangaProg || {};
       for (const f of await ls('manga').catch(() => [])) {
         if (f.type !== 'dir' || U.manga.some(m => m.id === f.name)) continue;
+        SY.rsha['m:' + f.name] = f.sha;
         const txt = await rsGet(`manga/${f.name}/vol.json`).catch(() => null); if (!txt) continue;
         const v = JSON.parse(txt); v.id = f.name; await mPut('vols', [v]);
         U.manga.push({ id: v.id, title: v.title, pages: v.pages.length }); U.mangaProg[v.id] = U.mangaProg[v.id] || { done: 0, page: 0, tapped: {} };

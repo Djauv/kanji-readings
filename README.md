@@ -25,3 +25,5 @@ The files in `data/` are derived from those sources and keep their licenses (CC 
 `tools/` holds the scripts that build `data/` (`build_data.py`, `jlib.py`) and turn a Japanese text into a reading file for the Read section (`make_reader.py`). They expect the source datasets above checked out locally.
 
 `tools/mokuro_manga.py VOLUME.mokuro out.json "Title"` turns [mokuro](https://github.com/kha-white/mokuro) OCR output for a manga volume into a manga file with readings for every speech bubble. In the app: Read → Manga → Load manga, picking that file together with the volume's page images. Images and text stay on the device.
+
+`tools/tag_names.py book.json [out.json] [+名前] [-単語]` marks person names in a book or manga file (`"n":1` on the token). The app underlines names in yellow and never asks their readings. New files from `make_reader.py` and `mokuro_manga.py` are tagged automatically; `+X` / `-X` force a word to be, or not be, a name. In the app, long-press a word to do the same.

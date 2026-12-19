@@ -6,7 +6,7 @@ Input may contain furigana in Aozora style (｜漢字《かんじ》 or 漢字�
 """
 import sys, json, re
 sys.path.insert(0, '/home/claude/build')
-import jlib
+import jlib, tag_names
 from jlib import has_kanji, is_kanji, kata2hira, segment, base_reading
 import fugashi
 
@@ -230,6 +230,7 @@ def main(src, dst, title):
     for x in out:
         if isinstance(x, str) and tokens and isinstance(tokens[-1], str): tokens[-1] += x
         else: tokens.append(x)
+    tag_names.tag_lists([tokens])  # person names: underlined, never asked
     json.dump({'format': 'kanji-reader', 'v': 1, 'title': title, 'tokens': tokens},
               open(dst, 'w'), ensure_ascii=False, separators=(',', ':'))
     words = [t for t in tokens if isinstance(t, dict)]
