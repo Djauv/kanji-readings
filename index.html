@@ -978,8 +978,7 @@ function renderHeat() {
   let curS = 0; for (let d = h[t0] ? t0 : t0 - 1; h[d] > 0; d--) curS++;
   const W2 = cols * (cell + gap);
   $('pHeat').innerHTML = `<div class="th"><h2>${yr}</h2><span><button type="button" class="tnav" data-y="1" aria-label="Year before"${first !== undefined && start > first ? '' : ' disabled'}>‹</button><button type="button" class="tnav" data-y="-1" aria-label="Next year"${heatYear ? '' : ' disabled'}>›</button></span></div>
-    <div class="hscroll"><svg width="${W2}" height="${7 * (cell + gap)}" viewBox="0 0 ${W2} ${7 * (cell + gap)}">${rects}</svg></div>
-    <div class="hstats"><div><strong>${days.length ? Math.round(tot / days.length) : 0}</strong>daily average</div><div><strong>${span ? Math.round(days.length / span * 100) : 0}%</strong>days studied</div><div><strong>${best}</strong>longest streak</div><div><strong>${curS}</strong>current streak</div></div>`;
+    <div class="hscroll"><svg width="${W2}" height="${7 * (cell + gap)}" viewBox="0 0 ${W2} ${7 * (cell + gap)}">${rects}</svg></div>`;
   const sc = $('pHeat').querySelector('.hscroll'); sc.scrollLeft = sc.scrollWidth;
 }
 $('pHeat').onclick = e => { const b = e.target.closest('.tnav'); if (!b || b.disabled) return; heatYear = Math.max(0, heatYear + +b.dataset.y); renderHeat(); };
