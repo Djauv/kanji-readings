@@ -190,7 +190,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 #writer[hidden]{display:none}
 .wrtop{display:flex;justify-content:space-between;align-items:center;min-height:40px;color:var(--soft);font-size:14px}
 #wrHead{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px}#wrHead .wm{flex-basis:100%;font-size:15px;color:var(--soft);margin-top:-4px}
-.cm{font-size:12px;color:var(--soft);margin-right:4px;max-width:9em;line-height:1.2}
+.cm{font-size:14px;color:var(--ink);opacity:.7;margin-right:6px;max-width:10em;line-height:1.2}
 #wrHead .wk{font:700 44px/1 var(--jp)}#wrHead .wr{font:700 26px/1 var(--jp);color:var(--red)}#wrHead .ww{font:500 18px/1 var(--jp);color:var(--soft)}
 #writer .note{margin:0}
 .pad{position:relative;background:var(--panel);border-radius:16px;overflow:hidden;touch-action:none}
@@ -337,6 +337,7 @@ body.noscroll{overflow:hidden}
     <div class="msg" id="bkMsg"></div>
   </div>
   <p class="credits">Words and readings: <a href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project">JMdict</a> and KANJIDIC2 (EDRDG, CC BY-SA 4.0), ranked by frequency via <a href="https://www.npmjs.com/package/@langle/ja">@langle/ja</a>; furigana from <a href="https://github.com/Doublevil/JmdictFurigana">JmdictFurigana</a> via <a href="https://github.com/jkindrix/japanese-language-data">japanese-language-data</a>. Example sentences: the Tanaka Corpus from the <a href="https://tatoeba.org/">Tatoeba Project</a> (CC BY 2.0 FR), cleaned by <a href="https://github.com/marmooo/tanaka-corpus-plus">tanaka-corpus-plus</a>.</p>
+  <p class="note" id="appVer"></p>
 </section>
 </main>
 
@@ -1496,7 +1497,7 @@ function go(v) {
   if (v === 'progress') { renderProgress(); renderLearn(); }
   if (v === 'game' && !$('gameFrame').src) $('gameFrame').src = 'game.html';
   if (v === 'read') { if (RT) saveU(); RT = null; MV = null; $('mView').hidden = true; $('rLib').hidden = false; $('rView').hidden = true; $('rBook').hidden = true; renderLib(); }
-  if (v === 'settings') { ldUI(); $('oType').checked = !!S.opt.type; $('oWrite').checked = S.opt.write !== false; $('oSkip').value = S.opt.skip; $('oNew').value = String(newCap()); skipLabel(); syUI(); renderSrc(); }
+  if (v === 'settings') { $('appVer').textContent = 'App version ' + APPV; ldUI(); $('oType').checked = !!S.opt.type; $('oWrite').checked = S.opt.write !== false; $('oSkip').value = S.opt.skip; $('oNew').value = String(newCap()); skipLabel(); syUI(); renderSrc(); }
   window.scrollTo(0, 0);
 }
 function renderSrc() {
@@ -1584,7 +1585,17 @@ function writeList(s) {
   return out.slice(0, 3);
 }
 let WR = null, MEAN = {};   // kanji meanings (KANJIDIC, CC BY-SA 4.0), shown only after a miss
-const meanOf = c => [...c].map(x => MEAN[x]).filter(Boolean).join(' · ');
+let meanP = null;
+function loadMeanings() {
+  // fetched fresh (no cache) so a new copy shows up; tries again if it failed
+  if (meanP) return meanP;
+  return meanP = fetch('data/meanings.json?v=' + APPV, { cache: 'no-cache' }).then(r => { if (!r.ok) throw 0; return r.json(); })
+    .then(m => { MEAN = m; if (cur && cur.checked && !WR) renderSent(); })
+    .catch(() => { meanP = null; });
+}
+const APPV = '2026-12-19b';
+const meanOf = c => { if (!Object.keys(MEAN).length) loadMeanings();
+  return [...c].map(x => MEAN[x]).filter(Boolean).join(' · '); };
 function openWriter(s) {
   WR = { s, list: writeList(s), i: 0 };
   const gd = S.opt.wrGuide !== false; $('wrGuide').checked = gd; $('writer').classList.toggle('noguide', !gd);
@@ -2065,7 +2076,7 @@ async function getJSON(url, onBytes) {
   U = norm(load(UKEY, null));
   let a = 0, b = 0; const pct = () => $('loadPct').textContent = ((a + b) / 1048576).toFixed(1) + ' MB';
   try {
-    fetch('data/meanings.json').then(r => r.json()).then(m => { MEAN = m; }).catch(() => {});
+    loadMeanings();
     [W, SENT] = await Promise.all([getJSON('data/words.json', n => { a = n; pct(); }), getJSON('data/sentences.json', n => { b = n; pct(); })]);
   } catch (e) { $('loading').textContent = 'Could not load the word list. Check your connection and reload.'; return; }
   W.forEach((w, i) => { w.k = w.w + '|' + w.r; KI.set(w.k, i); });
