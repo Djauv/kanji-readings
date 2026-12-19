@@ -106,7 +106,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
 .sent,#rText,#mText{-webkit-touch-callout:none}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:88vw;opacity:0;pointer-events:none;transition:.2s;z-index:50}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-.cmp{margin-top:10px;display:grid;gap:6px}
+.cmp{margin-top:10px;display:grid;gap:6px;max-height:34vh;overflow-y:auto}
 .cr{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 .ck{font:700 26px/1 var(--jp);color:var(--ink);margin-right:4px}
 .cc{font:500 15px/1.2 var(--jp);background:var(--panel);color:var(--ink);border-radius:8px;padding:5px 8px}
@@ -679,8 +679,8 @@ function compareHtml(s) {
   for (const n of [...s.missed].sort((a, b) => a - b)) {
     const w = s.w[n]; if (!w || isNameW(s, w)) continue;
     for (const u of (w.u || [])) {
-      const [c, r] = u; if (!HASK.test(c) || c.length > 1 || seenK.has(c) || rows.length >= 2) continue; seenK.add(c);
-      const rs = [r, ...Object.keys(S.units).filter(k => k[0] === c && k[1] === '|' && S.units[k].due !== undefined).map(k => k.slice(2)).filter(x => x !== r)].slice(0, 5);
+      const [c, r] = u; if (!HASK.test(c) || seenK.has(c) || rows.length >= 6) continue; seenK.add(c);
+      const rs = [r, ...Object.keys(S.units).filter(k => k.startsWith(c + '|') && S.units[k].due !== undefined).map(k => k.slice(c.length + 1)).filter(x => x !== r)].slice(0, 5);
       const here = s.t.slice(w.o, w.o + w.l);
       rows.push(`<div class="cr"><span class="ck">${esc(c)}</span>${rs.map(x => { const ex = x === r ? (exampleWord(c, x, w.key) || here) : exampleWord(c, x); return `<span class="cc${x === r ? ' cur' : ''}"><b>${esc(x)}</b>${ex ? esc(ex) : ''}</span>`; }).join('')}</div>`);
     }
