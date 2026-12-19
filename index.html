@@ -138,7 +138,7 @@ main:has(#v-study.typing:not([hidden])){padding-bottom:calc(2px + env(safe-area-
     <div class="fig"><strong id="pReads">0</strong><span>readings met</span></div>
   </div>
   <h2>Your studies</h2>
-  <p class="note">The bar is how much of the text uses readings you've learned (past their first review). Names aren't counted.</p>
+  <p class="note">The bar is how much of the text uses readings you're fairly confident in: ones you've recalled with at least a week between reviews. Names aren't counted.</p>
   <div class="studies" id="pStudies"></div>
   <div id="pLearn"></div>
   <h2>Kanji and the readings you've met</h2>
@@ -885,16 +885,16 @@ function speak() {
 
 // ---------- progress
 function renderStudies() {
-  const t = today(), known = k => { const u = sched(k); return !!u && u.ivl >= 1; };
+  const t = today(), known = k => { const u = sched(k); return !!u && u.ivl >= 7 && u.reps >= 2; };   // fairly confident: recalled at a week or more apart
   const cov = c => { if (!c || !c.total) return 0; let n = 0; for (const [k, v] of c.cnt) if (known(k)) n += v; return n / c.total; };
   const g = cov(genCount()), bk = [...BCNT.values()].map(cov);
   const rows = modeList().map(m => {
     const pc = m.id === 'gen' ? g : m.id === 'mix' ? .5 * g + .5 * bk.reduce((a, b) => a + b, 0) / (bk.length || 1) : cov(BCNT.get(m.id));
-    const fr = frontier(m.id); let learned = 0, due = 0;
-    for (const [k, u] of Object.entries(S.units)) if (u.due !== undefined && inRange(m.id, k, fr)) { learned++; if (u.due <= t && unitPool(k, m.id).length) due++; }
+    const fr = frontier(m.id); let learned = 0, due = 0, conf = 0;
+    for (const [k, u] of Object.entries(S.units)) if (u.due !== undefined && inRange(m.id, k, fr)) { learned++; if (known(k)) conf++; if (u.due <= t && unitPool(k, m.id).length) due++; }
     return `<div class="study"><div class="top"><span class="nm2">${esc(m.name)}</span><span class="pc">${Math.round(pc * 100)}%</span></div>
       <div class="track"><i style="width:${(pc * 100).toFixed(1)}%"></i></div>
-      <div class="sub">${learned} reading${learned === 1 ? '' : 's'} learned · ${due} due today</div></div>`;
+      <div class="sub">${conf} confident · ${learned} learned · ${due} due today</div></div>`;
   });
   $('pStudies').innerHTML = rows.join('');
 }
